@@ -35,6 +35,8 @@ interface MetricSpec {
 }
 
 export class RunMetrics {
+	private activeTools = 0;
+
 	constructor(
 		private readonly relay: RelayModule,
 		private readonly parent: RelayScopeHandle,
@@ -102,6 +104,31 @@ export class RunMetrics {
 			);
 		}
 		this.emit("cline.agent.model.completed", metrics, attributes);
+	}
+
+	toolStarted(): void {
+		this.activeTools += 1;
+		this.emit("cline.agent.tool.active", [
+			upDown("cline.agent.active_tools", 1),
+		]);
+	}
+
+	toolCompleted(
+		callbackOutcome: "returned" | "threw",
+		durationMs: number,
+	): void {
+		this.activeTools = Math.max(0, this.activeTools - 1);
+		this.emit("cline.agent.tool.active", [
+			upDown("cline.agent.active_tools", -1),
+		]);
+		this.emit(
+			"cline.agent.tool.completed",
+			[
+				counter("cline.agent.tool.executions"),
+				seconds("cline.agent.tool.duration", durationMs),
+			],
+			{ callback_outcome: callbackOutcome },
+		);
 	}
 
 	private emit(

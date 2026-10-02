@@ -410,14 +410,23 @@ export class RelayRunInstrumentation implements NemoRelayRunInstrumentation {
 		} catch (error) {
 			this.logFailure("start tool observation", error);
 		}
+		let callbackOutcome: "returned" | "threw" = "returned";
 		let output: unknown;
 		let executionFailed = false;
 		let executionError: unknown;
+		const startedAt = performance.now();
+		this.metrics.toolStarted();
 		try {
 			output = await tool.execute.call(tool, input, context);
 		} catch (error) {
+			callbackOutcome = "threw";
 			executionFailed = true;
 			executionError = error;
+		} finally {
+			this.metrics.toolCompleted(
+				callbackOutcome,
+				performance.now() - startedAt,
+			);
 		}
 
 		if (executionFailed) {
