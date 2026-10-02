@@ -21,6 +21,7 @@ import {
 	logRelayDiagnostic,
 	RelayRunInstrumentation,
 } from "./instrumentation";
+import { RunMetrics } from "./metrics";
 
 export type {
 	NemoRelayMode,
@@ -596,12 +597,18 @@ export class NemoRelayRuntimeManager {
 			);
 			return execute();
 		}
+		const metrics = new RunMetrics(relay, handle, context, (error) => {
+			logRelayDiagnostic(logger, "debug", "Failed to emit NeMo Relay metric", {
+				component: "nemo-relay",
+				error: errorSummary(error),
+			});
+		});
 
 		let result: T | undefined;
 		let threw = false;
 		try {
 			result = await execute(
-				new RelayRunInstrumentation(relay, handle, logger),
+				new RelayRunInstrumentation(relay, handle, metrics, logger),
 			);
 			return result;
 		} catch (error) {

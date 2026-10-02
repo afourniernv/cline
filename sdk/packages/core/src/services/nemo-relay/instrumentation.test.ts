@@ -149,6 +149,9 @@ describe("NemoRelay runtime instrumentation", () => {
 		expect(harness.llmEnds).toHaveLength(1);
 		expect(harness.toolStarts).toHaveLength(1);
 		expect(harness.toolEnds).toHaveLength(1);
+		expect(harness.metrics.map(({ name }) => name)).toContain(
+			"cline.agent.model.completed",
+		);
 	});
 
 	it("records the projection version and each request omission on the model call", async () => {
