@@ -155,6 +155,9 @@ describe("NemoRelay runtime instrumentation", () => {
 		expect(harness.metrics.map(({ name }) => name)).toContain(
 			"cline.agent.tool.completed",
 		);
+		expect(harness.metrics.map(({ name }) => name)).toContain(
+			"cline.agent.run.completed",
+		);
 		const modelCompleted = harness.metrics.find(
 			({ name }) => name === "cline.agent.model.completed",
 		);
