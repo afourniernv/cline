@@ -145,17 +145,27 @@ describe("RunMetrics coverage measurements", () => {
 });
 
 describe("RunMetrics run measurements", () => {
-	it("rolls up model attempts and peak tool concurrency", () => {
+	it("rolls up run concurrency, model usage, and tool callbacks", () => {
 		const { events, metrics } = createMetrics();
+		metrics.runStarted();
+		metrics.modelStarted();
 		metrics.modelCompleted({
 			outcome: "completed",
 			durationMs: 1,
+			usage: { inputTokens: 3, outputTokens: 2, totalCost: 0.25 },
+			toolCallCount: 0,
+		});
+		metrics.modelStarted();
+		metrics.modelCompleted({
+			outcome: "completed",
+			durationMs: 1,
+			usage: { inputTokens: 2, outputTokens: 4, totalCost: 0.5 },
 			toolCallCount: 0,
 		});
 		metrics.toolStarted();
 		metrics.toolStarted();
-		metrics.toolCompleted("completed", 1);
-		metrics.toolCompleted("completed", 1);
+		metrics.toolCompleted("returned", 1);
+		metrics.toolCompleted("threw", 1);
 		metrics.runCompleted({
 			outcome: "completed",
 			durationMs: 3_000,
@@ -166,15 +176,42 @@ describe("RunMetrics run measurements", () => {
 		expect(run?.measurements).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({
-					name: "cline.agent.run.model_attempts",
-					value: 1,
+					name: "cline.agent.run.model_calls",
+					value: 2,
 				}),
 				expect.objectContaining({
 					name: "cline.agent.run.peak_active_tools",
 					value: 2,
 				}),
+				expect.objectContaining({
+					name: "cline.agent.run.tool_executions",
+					value: 2,
+				}),
+				expect.objectContaining({
+					name: "cline.agent.run.tool_callback_failures",
+					value: 1,
+				}),
+				expect.objectContaining({
+					name: "cline.agent.run.tokens",
+					value: 5,
+					attributes: expect.objectContaining({ token_type: "input" }),
+				}),
+				expect.objectContaining({
+					name: "cline.agent.run.tokens",
+					value: 6,
+					attributes: expect.objectContaining({ token_type: "output" }),
+				}),
+				expect.objectContaining({
+					name: "cline.agent.run.cost",
+					value: 0.75,
+				}),
 			]),
 		);
+		expect(
+			events
+				.filter(({ name }) => name === "cline.agent.run.active")
+				.flatMap(({ measurements }) => measurements.map(({ value }) => value)),
+		).toEqual([1, -1]);
 		expect(run?.measurements[0]?.attributes).toMatchObject({
 			outcome: "completed",
 		});
