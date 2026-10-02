@@ -1,4 +1,5 @@
 import type { AgentUsage, ProviderErrorClass } from "@cline/shared";
+import { DefaultToolNames } from "../../extensions/tools/constants";
 import type {
 	NemoRelayRunContext,
 	RelayJson,
@@ -50,6 +51,7 @@ export class RunMetrics {
 	private activeTools = 0;
 	private peakActiveTools = 0;
 	private modelCalls = 0;
+	private skillToolCalls = 0;
 	private toolExecutions = 0;
 	private toolCallbackFailures = 0;
 	private readonly runTokens: Partial<Record<TokenType, number>> = {};
@@ -135,10 +137,12 @@ export class RunMetrics {
 	}
 
 	toolCompleted(
+		toolName: string,
 		callbackOutcome: "returned" | "threw",
 		durationMs: number,
 	): void {
 		this.activeTools = Math.max(0, this.activeTools - 1);
+		if (toolName === DefaultToolNames.SKILLS) this.skillToolCalls += 1;
 		if (callbackOutcome === "threw") this.toolCallbackFailures += 1;
 		this.emit("cline.agent.tool.active", [
 			upDown("cline.agent.active_tools", -1),
@@ -189,6 +193,10 @@ export class RunMetrics {
 				"cline.agent.run.peak_active_tools",
 				this.peakActiveTools,
 			),
+			integerHistogram(
+				"cline.agent.run.skills_tool_calls",
+				this.skillToolCalls,
+			),
 			integerHistogram("cline.agent.run.tool_executions", this.toolExecutions),
 			integerHistogram(
 				"cline.agent.run.tool_callback_failures",
@@ -221,6 +229,7 @@ export class RunMetrics {
 		}
 		this.emit("cline.agent.run.completed", metrics, {
 			outcome: input.outcome,
+			invoked_skills_tool: this.skillToolCalls > 0,
 		});
 	}
 

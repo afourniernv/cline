@@ -431,6 +431,7 @@ export class RelayRunInstrumentation implements NemoRelayRunInstrumentation {
 			executionError = error;
 		} finally {
 			this.metrics.toolCompleted(
+				tool.name,
 				callbackOutcome,
 				performance.now() - startedAt,
 			);
