@@ -103,6 +103,21 @@ function accumulateUsage(
 	return Object.keys(result).length > 0 ? result : undefined;
 }
 
+function withExecute(
+	tool: AgentTool,
+	execute: AgentTool["execute"],
+): AgentTool {
+	return Object.create(Object.getPrototypeOf(tool), {
+		...Object.getOwnPropertyDescriptors(tool),
+		execute: {
+			value: execute,
+			writable: true,
+			enumerable: true,
+			configurable: true,
+		},
+	});
+}
+
 export class RunInstrumentation implements NemoRelayRunInstrumentation {
 	constructor(
 		private readonly relay: RelayModule,
@@ -122,11 +137,11 @@ export class RunInstrumentation implements NemoRelayRunInstrumentation {
 	}
 
 	wrapTools(tools: AgentTool[]): AgentTool[] {
-		return tools.map((tool) => ({
-			...tool,
-			execute: (input: unknown, context: AgentToolContext) =>
+		return tools.map((tool) =>
+			withExecute(tool, (input: unknown, context: AgentToolContext) =>
 				this.observeToolExecution(tool, input, context),
-		}));
+			),
+		);
 	}
 
 	private async *observeModelAttempt(
