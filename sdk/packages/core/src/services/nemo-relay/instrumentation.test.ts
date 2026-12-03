@@ -1,3 +1,4 @@
+import { AgentRuntime } from "@cline/agents";
 import type {
 	AgentModel,
 	AgentModelEvent,
@@ -5,6 +6,10 @@ import type {
 	AgentTool,
 } from "@cline/shared";
 import { describe, expect, it, vi } from "vitest";
+import {
+	createSkillsTool,
+	type SkillsExecutorWithMetadata,
+} from "../../extensions/tools";
 import {
 	type NemoRelayRunInstrumentation,
 	NemoRelayRuntimeManager,
@@ -35,6 +40,52 @@ async function observeWithHarness(
 	} finally {
 		await owner.release();
 	}
+}
+
+async function skillsDescriptionsSentToModel(
+	wrapTools: (tools: AgentTool[]) => AgentTool[],
+): Promise<string[]> {
+	const executor: SkillsExecutorWithMetadata = Object.assign(
+		async () => "skill output",
+		{ configuredSkills: [{ id: "pdf", name: "pdf", disabled: false }] },
+	);
+	const enableSkill: AgentTool = {
+		name: "enable_skill",
+		description: "test",
+		inputSchema: {},
+		execute: async () => {
+			executor.configuredSkills?.push({
+				id: "changelog",
+				name: "changelog",
+				disabled: false,
+			});
+			return "enabled";
+		},
+	};
+	const descriptions: string[] = [];
+	const model: AgentModel = {
+		async *stream(request) {
+			descriptions.push(
+				request.tools.find((tool) => tool.name === "skills")?.description ?? "",
+			);
+			if (descriptions.length === 1) {
+				yield {
+					type: "tool-call-delta",
+					toolCallId: "call-1",
+					toolName: enableSkill.name,
+					inputText: "{}",
+				};
+				yield { type: "finish", reason: "tool-calls" };
+				return;
+			}
+			yield { type: "finish", reason: "stop" };
+		},
+	};
+	await new AgentRuntime({
+		model,
+		tools: wrapTools([createSkillsTool(executor) as AgentTool, enableSkill]),
+	}).run("Use a skill");
+	return descriptions;
 }
 
 describe("NemoRelay runtime instrumentation", () => {
@@ -178,6 +229,71 @@ describe("NemoRelay runtime instrumentation", () => {
 			"cline.tool_call_id_truncated": true,
 		});
 		expect(harness.toolStarts[0]?.[6]).toBe("c".repeat(256));
+	});
+
+	it("sends the model the same live tool descriptions with Relay on and off", async () => {
+		const withoutRelay = await skillsDescriptionsSentToModel((tools) => tools);
+		const harness = createRelayHarness({ configured: true });
+		let withRelay: string[] = [];
+
+		await observeWithHarness(harness, async (instrumentation) => {
+			if (!instrumentation) throw new Error("expected Relay instrumentation");
+			withRelay = await skillsDescriptionsSentToModel((tools) =>
+				instrumentation.wrapTools(tools),
+			);
+			return agentResult();
+		});
+
+		expect(withoutRelay).toHaveLength(2);
+		expect(withoutRelay[0]).toMatch(/Available skills: pdf\.$/);
+		expect(withoutRelay[1]).toMatch(/Available skills: pdf, changelog\.$/);
+		expect(withRelay).toEqual(withoutRelay);
+		expect(harness.toolStarts).toHaveLength(1);
+	});
+
+	it("keeps the tool's getters live, its prototype, and its property attributes", async () => {
+		const harness = createRelayHarness({ configured: true });
+		const toolPrototype = { source: "prototype" };
+		let description = "before";
+		let receiver: unknown;
+		const tool: AgentTool = Object.setPrototypeOf(
+			{
+				name: "tool",
+				get description() {
+					return description;
+				},
+				inputSchema: {},
+				async execute(this: unknown) {
+					receiver = this;
+					return "done";
+				},
+			},
+			toolPrototype,
+		);
+		Object.defineProperty(tool, "hidden", { value: "kept", enumerable: false });
+
+		await observeWithHarness(harness, async (instrumentation) => {
+			if (!instrumentation) throw new Error("expected Relay instrumentation");
+			const [wrapped] = instrumentation.wrapTools([tool]);
+			description = "after";
+			expect(wrapped.description).toBe("after");
+			expect(Object.getPrototypeOf(wrapped)).toBe(toolPrototype);
+			expect(Object.keys(wrapped)).toEqual(Object.keys(tool));
+			expect(Object.getOwnPropertyDescriptor(wrapped, "hidden")).toEqual(
+				Object.getOwnPropertyDescriptor(tool, "hidden"),
+			);
+			await expect(
+				wrapped.execute(undefined, {
+					agentId: "agent",
+					iteration: 1,
+					toolCallId: "call",
+				}),
+			).resolves.toBe("done");
+			return agentResult();
+		});
+
+		expect(receiver).toBe(tool);
+		expect(harness.toolEnds).toHaveLength(1);
 	});
 
 	it("does not copy provider-redacted reasoning into Relay events", async () => {
