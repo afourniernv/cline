@@ -522,20 +522,46 @@ describe("NemoRelay runtime instrumentation", () => {
 			return agentResult();
 		});
 
-		expect(harness.llmEnds[0]?.[1]).toMatchObject({
-			cline_response: {
-				usage: {
-					inputTokens: 7,
-					outputTokens: 3,
-					cacheReadTokens: 2,
-					cacheWriteTokens: 1,
-					totalCost: 0.03,
-				},
+		expect(harness.llmEnds[0]?.[1]).toEqual({
+			cline_response: { text: "", finish_reason: "stop", truncated: false },
+			usage: {
+				inputTokens: 7,
+				outputTokens: 3,
+				cacheReadTokens: 2,
+				cacheWriteTokens: 1,
+				cost_usd: 0.03,
 			},
 		});
-		expect(harness.llmEnds[0]?.[1]).not.toHaveProperty(
-			"cline_response.usage.reasoningTokenCount",
-		);
+	});
+
+	it("leaves out a cost that isn't positive and usage the model didn't report", async () => {
+		const harness = createRelayHarness({ configured: true });
+		await observeWithHarness(harness, async (instrumentation) => {
+			if (!instrumentation) throw new Error("expected Relay instrumentation");
+			for (const usage of [
+				{ inputTokens: 5, outputTokens: 2, totalCost: 0 },
+				undefined,
+			]) {
+				const model = instrumentation.wrapModel(
+					{
+						async *stream() {
+							if (usage) yield { type: "usage", usage } as const;
+							yield { type: "finish", reason: "stop" } as const;
+						},
+					},
+					"provider",
+					"model",
+				);
+				await drainModel(model);
+			}
+			return agentResult();
+		});
+
+		expect(harness.llmEnds[0]?.[1]).toMatchObject({
+			usage: { inputTokens: 5, outputTokens: 2 },
+		});
+		expect(harness.llmEnds[0]?.[1]).not.toHaveProperty("usage.cost_usd");
+		expect(harness.llmEnds[1]?.[1]).not.toHaveProperty("usage");
 	});
 
 	it.each([
