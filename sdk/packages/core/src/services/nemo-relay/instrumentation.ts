@@ -103,6 +103,24 @@ function accumulateUsage(
 	return Object.keys(result).length > 0 ? result : undefined;
 }
 
+function relayUsage(usage: Partial<AgentUsage>): Record<string, number> {
+	const result: Record<string, number> = {};
+	for (const key of [
+		"inputTokens",
+		"outputTokens",
+		"cacheReadTokens",
+		"cacheWriteTokens",
+		"reasoningTokenCount",
+	] as const) {
+		const value = usage[key];
+		if (value !== undefined) result[key] = value;
+	}
+	if (usage.totalCost !== undefined && usage.totalCost > 0) {
+		result.cost_usd = usage.totalCost;
+	}
+	return result;
+}
+
 function withExecute(
 	tool: AgentTool,
 	execute: AgentTool["execute"],
@@ -301,23 +319,24 @@ export class RunInstrumentation implements NemoRelayRunInstrumentation {
 			if (handle) {
 				try {
 					const projectedResponse = projectJson({
-						cline_response: {
-							text,
-							...(reasoning ? { reasoning } : {}),
-							...(usage ? { usage } : {}),
-							...(toolCallIds.size > 0
-								? { tool_call_count: toolCallIds.size }
-								: {}),
-							finish_reason:
-								finishReason ??
-								(failed ? "error" : completed ? "unknown" : "interrupted"),
-							truncated,
-						},
+						text,
+						...(reasoning ? { reasoning } : {}),
+						...(toolCallIds.size > 0
+							? { tool_call_count: toolCallIds.size }
+							: {}),
+						finish_reason:
+							finishReason ??
+							(failed ? "error" : completed ? "unknown" : "interrupted"),
+						truncated,
 					});
 					if (projectedResponse.omissionReason) {
 						recordOutputOmission(projectedResponse.omissionReason);
 					}
-					this.relay.llmCallEnd(handle, projectedResponse.value, null, {
+					const response = {
+						cline_response: projectedResponse.value,
+						...(usage ? { usage: relayUsage(usage) } : {}),
+					};
+					this.relay.llmCallEnd(handle, response, null, {
 						"cline.outcome": outcome,
 						"cline.coverage": "normalized_partial",
 						...(boundedErrorClass
