@@ -19,7 +19,9 @@ import {
 	MAX_COLLECTION_ITEMS,
 	MAX_KEY_CHARS,
 	type ObservationOmissionReason,
+	PROJECTION_VERSION,
 	projectJson,
+	projectModelRequest,
 } from "./projection";
 
 function safeErrorType(error: unknown): string {
@@ -168,20 +170,7 @@ export class RunInstrumentation implements NemoRelayRunInstrumentation {
 		providerId: string,
 		modelId: string,
 	): AsyncIterable<AgentModelEvent> {
-		const projectedRequest = projectJson({
-			headers: {},
-			content: {
-				// Keep Cline's normalized request under a Cline-specific key. Relay's
-				// provider codecs must not mistake this for an OpenAI wire payload.
-				cline_request: {
-					system_prompt: request.systemPrompt,
-					messages: request.messages,
-					tools: request.tools,
-					model_tools: request.modelTools,
-					options: request.options,
-				},
-			},
-		});
+		const projectedRequest = projectModelRequest(request);
 		let handle: ReturnType<RelayModule["llmCall"]> | undefined;
 		try {
 			const boundedProviderId = boundedMetadataId(providerId);
@@ -194,12 +183,13 @@ export class RunInstrumentation implements NemoRelayRunInstrumentation {
 				{
 					"cline.coverage": "normalized_partial",
 					"cline.operation": "agent_model",
+					"cline.projection_version": PROJECTION_VERSION,
 					"cline.provider_id": boundedProviderId,
 					...(boundedProviderId.length < providerId.length
 						? { "cline.provider_id_truncated": true }
 						: {}),
-					...(projectedRequest.omissionReason
-						? { "cline.request_omission": projectedRequest.omissionReason }
+					...(projectedRequest.omissionReasons.length > 0
+						? { "cline.request_omissions": projectedRequest.omissionReasons }
 						: {}),
 				},
 				boundedMetadataId(modelId),

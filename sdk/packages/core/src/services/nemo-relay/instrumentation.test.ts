@@ -146,6 +146,44 @@ describe("NemoRelay runtime instrumentation", () => {
 		expect(harness.toolEnds).toHaveLength(1);
 	});
 
+	it("records the projection version and each request omission on the model call", async () => {
+		const harness = createRelayHarness({ configured: true });
+		await observeWithHarness(harness, async (instrumentation) => {
+			if (!instrumentation) throw new Error("expected Relay instrumentation");
+			const model = instrumentation.wrapModel(
+				{
+					async *stream() {
+						yield { type: "finish", reason: "stop" } as const;
+					},
+				},
+				"provider",
+				"model",
+			);
+			const request = {
+				systemPrompt: "s".repeat(100_000),
+				messages: Array.from({ length: 20 }, (_, index) => ({
+					id: `message-${index}`,
+					role: "user" as const,
+					content: [{ type: "text" as const, text: "x".repeat(20_000) }],
+					createdAt: index,
+				})),
+				tools: [],
+			};
+			for await (const _event of await model.stream(request)) {
+				// Consume the physical stream.
+			}
+			return agentResult();
+		});
+
+		expect(harness.llmStarts[0]?.[5]).toMatchObject({
+			"cline.projection_version": 2,
+			"cline.request_omissions": [
+				"system_prompt_truncated",
+				"history_truncated",
+			],
+		});
+	});
+
 	it("closes concurrent model streams once when they finish out of order", async () => {
 		const harness = createRelayHarness({ configured: true });
 		let releaseSlow!: () => void;
