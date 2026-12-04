@@ -49,6 +49,8 @@ export interface RelayModule {
 		metadata?: RelayJson | null,
 		modelName?: string | null,
 		timestamp?: number | null,
+		codecDecode?: (request: RelayJson) => RelayJson,
+		codecEncode?: (argument: RelayJson) => RelayJson,
 	): RelayCallHandle;
 	llmCallEnd(
 		handle: RelayCallHandle,

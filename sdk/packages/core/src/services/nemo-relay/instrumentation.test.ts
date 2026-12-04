@@ -11,6 +11,11 @@ import {
 	type SkillsExecutorWithMetadata,
 } from "../../extensions/tools";
 import {
+	decodeClineRequest,
+	encodeClineRequest,
+	requestCodecSupported,
+} from "./request-codec";
+import {
 	type NemoRelayRunInstrumentation,
 	NemoRelayRuntimeManager,
 } from "./runtime";
@@ -182,6 +187,33 @@ describe("NemoRelay runtime instrumentation", () => {
 				"history_truncated",
 			],
 		});
+	});
+
+	it("passes Cline's request codec to Relay where the runtime supports it", async () => {
+		const harness = createRelayHarness({ configured: true });
+		await observeWithHarness(harness, async (instrumentation) => {
+			if (!instrumentation) throw new Error("expected Relay instrumentation");
+			await drainModel(
+				instrumentation.wrapModel(
+					{
+						async *stream() {
+							yield { type: "finish", reason: "stop" } as const;
+						},
+					},
+					"provider",
+					"model",
+				),
+			);
+			return agentResult();
+		});
+
+		const [, , , , , , , , decode, encode] = harness.llmStarts[0] ?? [];
+		expect(decode).toBe(
+			requestCodecSupported() ? decodeClineRequest : undefined,
+		);
+		expect(encode).toBe(
+			requestCodecSupported() ? encodeClineRequest : undefined,
+		);
 	});
 
 	it("closes concurrent model streams once when they finish out of order", async () => {
