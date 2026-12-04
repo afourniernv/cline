@@ -23,6 +23,15 @@ import {
 	projectJson,
 	projectModelRequest,
 } from "./projection";
+import {
+	decodeClineRequest,
+	encodeClineRequest,
+	requestCodecSupported,
+} from "./request-codec";
+
+const REQUEST_CODEC = requestCodecSupported()
+	? { decode: decodeClineRequest, encode: encodeClineRequest }
+	: undefined;
 
 function safeErrorType(error: unknown): string {
 	if (error instanceof AggregateError) return "AggregateError";
@@ -193,6 +202,9 @@ export class RunInstrumentation implements NemoRelayRunInstrumentation {
 						: {}),
 				},
 				boundedMetadataId(modelId),
+				null,
+				REQUEST_CODEC?.decode,
+				REQUEST_CODEC?.encode,
 			);
 		} catch (error) {
 			this.logFailure("start model observation", error);
