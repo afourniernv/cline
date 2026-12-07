@@ -116,6 +116,7 @@ export type NemoRelayState =
 	| "active"
 	| "conflict"
 	| "failed"
+	| "off"
 	| "unsupported"
 	| "unavailable";
 

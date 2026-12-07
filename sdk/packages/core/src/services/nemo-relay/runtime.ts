@@ -1,3 +1,5 @@
+import { statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import type { AgentResult, BasicLogger } from "@cline/shared";
 import { resolveClientSessionSource } from "../../session/history-origin";
 import { SessionSource } from "../../types/common";
@@ -29,6 +31,7 @@ export type {
 interface NemoRelayRuntimeManagerOptions {
 	load?: () => Promise<RelayModules>;
 	explicitPluginsToml?: string;
+	env?: Readonly<Record<string, string | undefined>>;
 }
 
 interface OwnedActivation {
@@ -38,24 +41,31 @@ interface OwnedActivation {
 	operations: Set<Promise<unknown>>;
 }
 
-interface ActiveRuntime extends OwnedActivation {
+interface ActiveRuntime extends Omit<OwnedActivation, "activation"> {
 	state: "active" | "disabled";
+	/** Absent when Cline reports to a Relay activation that another host owns. */
+	activation?: OwnedActivation["activation"];
 }
 
 interface InactiveRuntime {
-	state: "conflict" | "failed" | "unsupported" | "unavailable";
+	state: "failed" | "off" | "unsupported" | "unavailable";
 	/** Refuse agent execution when continuing would bypass requested policy. */
 	blockingCode?: string;
 }
 
 type RuntimeGeneration = ActiveRuntime | InactiveRuntime;
 
+const RELAY_MODE_ENV = "CLINE_NEMO_RELAY";
 const RELAY_CONFIG_ENV = "CLINE_NEMO_RELAY_PLUGINS_TOML";
 const EXPLICIT_CONFIG_MISSING = "plugin.configuration_file_missing";
-const HOST_CONFLICT_MESSAGE =
-	"conflict: plugin configuration is owned by an active dynamic plugin host";
+const HOST_CONFLICT_MESSAGES = [
+	"plugin configuration is owned by an active dynamic plugin host",
+	"a static plugin configuration is already active",
+];
 
 const SHUTDOWN_STEP_TIMEOUT_MS = 5_000;
+const RETRY_INITIAL_MS = 30_000;
+const RETRY_MAX_MS = 10 * 60_000;
 const MAX_CWD_CHARS = 4_096;
 const UNSUPPORTED_EXECUTION_REGISTRATIONS = new Set([
 	"tool_conditional_execution_guardrail",
@@ -80,11 +90,12 @@ function relaySurface(value: string | undefined): NemoRelaySurface | undefined {
 		: undefined;
 }
 
-function unsupportedRegistrationKinds(relay: RelayModule): string[] {
+function unsupportedRegistrationKinds(
+	registrations: Array<{ kind: string }>,
+): string[] {
 	return [
 		...new Set(
-			relay
-				.listRuntimeRegistrations()
+			registrations
 				.map((registration) => registration.kind)
 				.filter((kind) => UNSUPPORTED_EXECUTION_REGISTRATIONS.has(kind)),
 		),
@@ -104,9 +115,6 @@ function blockingRuntimeMessage(
 	state: RuntimeGeneration["state"],
 	code: string | undefined,
 ): string {
-	if (state === "conflict") {
-		return "NeMo Relay is already owned by another host, so Cline cannot prove that configured policy is enforced";
-	}
 	if (state === "unsupported") {
 		return "Configured NeMo Relay policy cannot be enforced by Cline's observation-only integration";
 	}
@@ -114,7 +122,7 @@ function blockingRuntimeMessage(
 		return "NeMo Relay is installed but could not initialize; Cline will not bypass user- or system-managed policy";
 	}
 	if (code === "CLINE_RELAY_HOST_NOT_REPLACEABLE") {
-		return "The preceding NeMo Relay host could not close safely, so Cline will not replace it";
+		return "The preceding NeMo Relay host has not closed yet; Cline keeps retrying the close and will not replace it until it does";
 	}
 	return "The selected NeMo Relay configuration could not be activated";
 }
@@ -135,6 +143,61 @@ function defaultRelayLoader(): Promise<RelayModules> {
 function normalizeExplicitPath(value: string | undefined): string | undefined {
 	const trimmed = value?.trim();
 	return trimmed ? trimmed : undefined;
+}
+
+function relayConfigPaths(
+	env: Readonly<Record<string, string | undefined>>,
+	explicitPluginsToml: string | undefined,
+): string[] {
+	const xdg = env.XDG_CONFIG_HOME;
+	const home = env.HOME ?? env.USERPROFILE;
+	const userDir =
+		xdg && isAbsolute(xdg)
+			? join(xdg, "nemo-relay")
+			: home !== undefined
+				? join(home, ".config", "nemo-relay")
+				: undefined;
+	const systemDir =
+		process.platform === "win32"
+			? join(env.ProgramData ?? "C:\\ProgramData", "nemo-relay")
+			: "/etc/nemo-relay";
+	return [
+		...(explicitPluginsToml
+			? [explicitPluginsToml]
+			: userDir
+				? [join(userDir, "plugins.toml")]
+				: []),
+		join(systemDir, "plugins.toml"),
+	];
+}
+
+function fileStamp(path: string): string | undefined {
+	try {
+		const stat = statSync(path);
+		return `${stat.mtimeMs}:${stat.size}`;
+	} catch {
+		return undefined;
+	}
+}
+
+function retryDelay(attempts: number): number {
+	return Math.min(
+		RETRY_INITIAL_MS * 2 ** Math.max(0, attempts - 1),
+		RETRY_MAX_MS,
+	);
+}
+
+function isRetryable(generation: RuntimeGeneration): boolean {
+	return generation.state === "failed" || generation.state === "unsupported";
+}
+
+function isOwnedRuntime(
+	generation: RuntimeGeneration | undefined,
+): generation is ActiveRuntime & OwnedActivation {
+	return (
+		(generation?.state === "active" || generation?.state === "disabled") &&
+		generation.activation !== undefined
+	);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -166,7 +229,8 @@ function errorMessage(error: unknown): string {
 }
 
 function isHostConflict(error: unknown): boolean {
-	return errorMessage(error).includes(HOST_CONFLICT_MESSAGE);
+	const message = errorMessage(error);
+	return HOST_CONFLICT_MESSAGES.some((conflict) => message.includes(conflict));
 }
 
 function classifyModuleLoadFailure(error: unknown): "failed" | "unavailable" {
@@ -190,12 +254,25 @@ function logState(
 	logger: BasicLogger | undefined,
 	state: Exclude<NemoRelayState, "uninitialized">,
 	error?: unknown,
+	configured = false,
 ): void {
 	if (state === "active") {
 		safeLog(logger, "log", "NeMo Relay integration active", {
 			component: "nemo-relay",
 			state,
 		});
+		return;
+	}
+	if (state === "off") {
+		safeLog(
+			logger,
+			"log",
+			`NeMo Relay integration is off (${RELAY_MODE_ENV}=off)`,
+			{
+				component: "nemo-relay",
+				state,
+			},
+		);
 		return;
 	}
 	if (state === "disabled") {
@@ -206,10 +283,14 @@ function logState(
 		return;
 	}
 	if (state === "unavailable") {
-		safeLog(logger, "debug", "NeMo Relay is unavailable on this runtime", {
-			component: "nemo-relay",
-			state,
-		});
+		safeLog(
+			logger,
+			configured ? "log" : "debug",
+			configured
+				? "NeMo Relay is configured, but nemo-relay-node is not available on this runtime. It requires Node 24.13.1 or later on a supported platform."
+				: "NeMo Relay is unavailable on this runtime",
+			{ component: "nemo-relay", state },
+		);
 		return;
 	}
 	if (state === "unsupported") {
@@ -293,16 +374,19 @@ async function closeActivationWithin(
 export class NemoRelayRuntimeManager {
 	private readonly load: () => Promise<RelayModules>;
 	private readonly explicitPluginsToml?: string;
+	private readonly env: Readonly<Record<string, string | undefined>>;
 	private owners = 0;
 	private generation?: Promise<RuntimeGeneration>;
+	private retry?: { at: number; attempts: number; fingerprint: string };
 	private retainedForClose?: OwnedActivation;
+	private closeRetry?: ReturnType<typeof setTimeout>;
 	private closing: Promise<void> = Promise.resolve();
+	private loggedState?: NemoRelayState;
 
 	constructor(options: NemoRelayRuntimeManagerOptions = {}) {
 		this.load = options.load ?? defaultRelayLoader;
-		this.explicitPluginsToml = normalizeExplicitPath(
-			options.explicitPluginsToml ?? process.env[RELAY_CONFIG_ENV],
-		);
+		this.explicitPluginsToml = options.explicitPluginsToml;
+		this.env = options.env ?? process.env;
 	}
 
 	acquire(logger?: BasicLogger): NemoRelayRuntimeOwner {
@@ -357,8 +441,13 @@ export class NemoRelayRuntimeManager {
 		// admission boundary so Cline never starts a run after incompatible policy
 		// has appeared in the process-wide Relay registry.
 		let unsupportedKinds: string[];
+		let hasSubscriber: boolean;
 		try {
-			unsupportedKinds = unsupportedRegistrationKinds(generation.modules.relay);
+			const registrations = generation.modules.relay.listRuntimeRegistrations();
+			unsupportedKinds = unsupportedRegistrationKinds(registrations);
+			hasSubscriber = registrations.some(
+				(registration) => registration.kind === "subscriber",
+			);
 		} catch (error) {
 			safeLog(
 				logger,
@@ -376,6 +465,7 @@ export class NemoRelayRuntimeManager {
 		if (unsupportedKinds.length > 0) {
 			throw unsupportedRegistrationError(unsupportedKinds);
 		}
+		if (!generation.activation && !hasSubscriber) return execute();
 
 		const operation = this.observeActiveRun(
 			generation,
@@ -509,8 +599,11 @@ export class NemoRelayRuntimeManager {
 	}
 
 	private ensureGeneration(logger?: BasicLogger): Promise<RuntimeGeneration> {
-		if (this.generation) return this.generation;
-		const generation = this.closing
+		if (this.generation && !this.retryDue()) return this.generation;
+		const attempts = this.retry?.attempts ?? 0;
+		const fingerprint = this.configFingerprint();
+		this.retry = undefined;
+		const generation: Promise<RuntimeGeneration> = this.closing
 			.then<RuntimeGeneration>(() =>
 				this.retainedForClose
 					? {
@@ -520,26 +613,83 @@ export class NemoRelayRuntimeManager {
 					: this.initialize(logger),
 			)
 			.catch((error): RuntimeGeneration => {
-				logState(logger, "failed", error);
+				this.logStateChange(logger, "failed", error);
 				return {
 					state: "failed",
 					blockingCode: "CLINE_RELAY_INITIALIZATION_FAILED",
 				};
+			})
+			.then((settled) => {
+				if (this.generation === generation && isRetryable(settled)) {
+					this.retry = {
+						at: Date.now() + retryDelay(attempts + 1),
+						attempts: attempts + 1,
+						fingerprint,
+					};
+				}
+				return settled;
 			});
 		this.generation = generation;
 		return generation;
 	}
 
+	private retryDue(): boolean {
+		const retry = this.retry;
+		if (!retry || this.retainedForClose) return false;
+		return (
+			Date.now() >= retry.at || this.configFingerprint() !== retry.fingerprint
+		);
+	}
+
+	private configFingerprint(): string {
+		const explicitPluginsToml = normalizeExplicitPath(
+			this.explicitPluginsToml ?? this.env[RELAY_CONFIG_ENV],
+		);
+		return JSON.stringify([
+			this.env[RELAY_MODE_ENV] ?? null,
+			...relayConfigPaths(this.env, explicitPluginsToml).map((path) => [
+				path,
+				fileStamp(path) ?? null,
+			]),
+		]);
+	}
+
+	private logStateChange(
+		logger: BasicLogger | undefined,
+		state: Exclude<NemoRelayState, "uninitialized">,
+		error?: unknown,
+		configured?: boolean,
+	): void {
+		if (state === this.loggedState) return;
+		this.loggedState = state;
+		logState(logger, state, error, configured);
+	}
+
 	private async initialize(logger?: BasicLogger): Promise<RuntimeGeneration> {
+		if (this.env[RELAY_MODE_ENV]?.trim().toLowerCase() === "off") {
+			this.logStateChange(logger, "off");
+			return { state: "off" };
+		}
+		const explicitPluginsToml = normalizeExplicitPath(
+			this.explicitPluginsToml ?? this.env[RELAY_CONFIG_ENV],
+		);
 		let modules: RelayModules;
 		try {
 			modules = await this.load();
 		} catch (error) {
 			const state = classifyModuleLoadFailure(error);
-			logState(logger, state, error);
+			this.logStateChange(
+				logger,
+				state,
+				error,
+				explicitPluginsToml !== undefined ||
+					relayConfigPaths(this.env, undefined).some(
+						(path) => fileStamp(path) !== undefined,
+					),
+			);
 			return {
 				state,
-				...(this.explicitPluginsToml
+				...(explicitPluginsToml
 					? { blockingCode: "CLINE_RELAY_CONFIGURATION_REQUIRED" }
 					: state === "failed"
 						? { blockingCode: "CLINE_RELAY_INITIALIZATION_FAILED" }
@@ -551,25 +701,23 @@ export class NemoRelayRuntimeManager {
 		try {
 			activation = await modules.plugin.initialize(
 				modules.plugin.defaultConfig(),
-				this.explicitPluginsToml,
+				explicitPluginsToml,
 			);
 		} catch (error) {
-			const state = isHostConflict(error) ? "conflict" : "failed";
-			logState(logger, state, error);
+			if (isHostConflict(error)) return this.attach(modules, logger);
+			this.logStateChange(logger, "failed", error);
 			return {
-				state,
-				...(state === "conflict"
-					? { blockingCode: "CLINE_RELAY_HOST_CONFLICT" }
-					: this.explicitPluginsToml
-						? { blockingCode: "CLINE_RELAY_CONFIGURATION_REQUIRED" }
-						: { blockingCode: "CLINE_RELAY_INITIALIZATION_FAILED" }),
+				state: "failed",
+				blockingCode: explicitPluginsToml
+					? "CLINE_RELAY_CONFIGURATION_REQUIRED"
+					: "CLINE_RELAY_INITIALIZATION_FAILED",
 			};
 		}
 
 		let missingExplicitConfig: boolean;
 		try {
 			missingExplicitConfig =
-				this.explicitPluginsToml !== undefined &&
+				explicitPluginsToml !== undefined &&
 				activation.report.config.diagnostics.some(
 					(diagnostic) => diagnostic.code === EXPLICIT_CONFIG_MISSING,
 				);
@@ -588,7 +736,7 @@ export class NemoRelayRuntimeManager {
 		}
 		if (missingExplicitConfig) {
 			const error = new Error(
-				`Selected NeMo Relay configuration could not be loaded: ${this.explicitPluginsToml}`,
+				`Selected NeMo Relay configuration could not be loaded: ${explicitPluginsToml}`,
 			);
 			return this.rejectActivation(
 				modules,
@@ -605,7 +753,9 @@ export class NemoRelayRuntimeManager {
 
 		let unsupportedKinds: string[];
 		try {
-			unsupportedKinds = unsupportedRegistrationKinds(modules.relay);
+			unsupportedKinds = unsupportedRegistrationKinds(
+				modules.relay.listRuntimeRegistrations(),
+			);
 		} catch (error) {
 			return this.rejectActivation(
 				modules,
@@ -646,7 +796,7 @@ export class NemoRelayRuntimeManager {
 				error,
 			);
 		}
-		logState(logger, state);
+		this.logStateChange(logger, state);
 		const runtime: ActiveRuntime = {
 			modules,
 			activation,
@@ -657,9 +807,45 @@ export class NemoRelayRuntimeManager {
 		return runtime;
 	}
 
+	private attach(
+		modules: RelayModules,
+		logger?: BasicLogger,
+	): RuntimeGeneration {
+		let unsupportedKinds: string[];
+		try {
+			unsupportedKinds = unsupportedRegistrationKinds(
+				modules.relay.listRuntimeRegistrations(),
+			);
+		} catch (error) {
+			this.logStateChange(logger, "failed", error);
+			return {
+				state: "failed",
+				blockingCode: "CLINE_RELAY_CONFIGURATION_UNVERIFIED",
+			};
+		}
+		if (unsupportedKinds.length > 0) {
+			this.logStateChange(
+				logger,
+				"unsupported",
+				unsupportedRegistrationError(unsupportedKinds),
+			);
+			return { state: "unsupported" };
+		}
+		if (this.loggedState !== "active") {
+			this.loggedState = "active";
+			safeLog(
+				logger,
+				"log",
+				"NeMo Relay is owned by another host in this process; Cline will report to that host's Relay",
+				{ component: "nemo-relay", state: "active" },
+			);
+		}
+		return { state: "active", modules, accepting: true, operations: new Set() };
+	}
+
 	private async rejectActivation(
 		modules: RelayModules,
-		activation: ActiveRuntime["activation"],
+		activation: OwnedActivation["activation"],
 		logger: BasicLogger | undefined,
 		operation: string,
 		failure: InactiveRuntime,
@@ -667,15 +853,88 @@ export class NemoRelayRuntimeManager {
 	): Promise<InactiveRuntime> {
 		const closed = await closeActivationWithin(activation, logger, operation);
 		if (!closed) {
-			this.retainedForClose = {
-				modules,
-				activation,
-				accepting: false,
-				operations: new Set(),
-			};
+			this.retainForClose(
+				{ modules, activation, accepting: false, operations: new Set() },
+				logger,
+			);
 		}
-		logState(logger, failure.state, error);
+		this.logStateChange(logger, failure.state, error);
 		return failure;
+	}
+
+	private retainForClose(
+		generation: OwnedActivation,
+		logger: BasicLogger | undefined,
+		attempt = 1,
+	): void {
+		this.retainedForClose = generation;
+		if (this.closeRetry) return;
+		this.closeRetry = setTimeout(() => {
+			this.closeRetry = undefined;
+			this.closing = this.closing.then(async () => {
+				const retained = this.retainedForClose;
+				if (!retained) return;
+				try {
+					if (await this.shutdown(retained, logger)) {
+						this.retainedForClose = undefined;
+						if (this.retry) this.retry.at = 0;
+						return;
+					}
+				} catch (error) {
+					safeLog(logger, "error", "Failed to stop NeMo Relay", {
+						component: "nemo-relay",
+						error: errorSummary(error),
+					});
+				}
+				this.retainForClose(retained, logger, attempt + 1);
+			});
+		}, retryDelay(attempt));
+		this.closeRetry.unref?.();
+	}
+
+	private async shutdown(
+		generation: OwnedActivation,
+		logger: BasicLogger | undefined,
+	): Promise<boolean> {
+		generation.accepting = false;
+		const drained = await settleWithin(
+			Promise.allSettled([...generation.operations]),
+			SHUTDOWN_STEP_TIMEOUT_MS,
+		);
+		if (!drained) {
+			safeLog(
+				logger,
+				"error",
+				"Timed out waiting for active NeMo Relay runs; leaving the activation loaded",
+				{ component: "nemo-relay" },
+			);
+			return false;
+		}
+		try {
+			const flushed = await settleWithin(
+				generation.modules.relay.flushSubscribers(),
+				SHUTDOWN_STEP_TIMEOUT_MS,
+			);
+			if (!flushed) {
+				safeLog(
+					logger,
+					"error",
+					"Timed out draining NeMo Relay subscribers; leaving the activation loaded",
+					{ component: "nemo-relay" },
+				);
+				return false;
+			}
+		} catch (error) {
+			safeLog(logger, "error", "Failed to flush NeMo Relay subscribers", {
+				component: "nemo-relay",
+				error: errorSummary(error),
+			});
+		}
+		return closeActivationWithin(
+			generation.activation,
+			logger,
+			"close NeMo Relay",
+		);
 	}
 
 	private async release(logger?: BasicLogger): Promise<void> {
@@ -685,6 +944,8 @@ export class NemoRelayRuntimeManager {
 
 		const generationPromise = this.generation;
 		this.generation = undefined;
+		this.retry = undefined;
+		this.loggedState = undefined;
 		const precedingClose = this.closing;
 		this.closing = precedingClose.then(async () => {
 			let generation: OwnedActivation | undefined;
@@ -692,63 +953,34 @@ export class NemoRelayRuntimeManager {
 				const resolvedGeneration = generationPromise
 					? await generationPromise
 					: undefined;
+				if (
+					!this.retainedForClose &&
+					resolvedGeneration?.state === "active" &&
+					!resolvedGeneration.activation
+				) {
+					resolvedGeneration.accepting = false;
+					await settleWithin(
+						Promise.allSettled([...resolvedGeneration.operations]),
+						SHUTDOWN_STEP_TIMEOUT_MS,
+					);
+					return;
+				}
 				generation =
 					this.retainedForClose ??
-					(resolvedGeneration?.state === "active" ||
-					resolvedGeneration?.state === "disabled"
-						? resolvedGeneration
-						: undefined);
+					(isOwnedRuntime(resolvedGeneration) ? resolvedGeneration : undefined);
 				if (!generation) {
 					return;
 				}
-				generation.accepting = false;
-				const drained = await settleWithin(
-					Promise.allSettled([...generation.operations]),
-					SHUTDOWN_STEP_TIMEOUT_MS,
-				);
-				if (!drained) {
-					this.retainedForClose = generation;
-					safeLog(
-						logger,
-						"error",
-						"Timed out waiting for active NeMo Relay runs; leaving the activation loaded",
-						{ component: "nemo-relay" },
-					);
-					return;
-				}
-				try {
-					const flushed = await settleWithin(
-						generation.modules.relay.flushSubscribers(),
-						SHUTDOWN_STEP_TIMEOUT_MS,
-					);
-					if (!flushed) {
-						this.retainedForClose = generation;
-						safeLog(
-							logger,
-							"error",
-							"Timed out draining NeMo Relay subscribers; leaving the activation loaded",
-							{ component: "nemo-relay" },
-						);
-						return;
+				if (await this.shutdown(generation, logger)) {
+					if (this.retainedForClose === generation) {
+						this.retainedForClose = undefined;
 					}
-				} catch (error) {
-					safeLog(logger, "error", "Failed to flush NeMo Relay subscribers", {
-						component: "nemo-relay",
-						error: errorSummary(error),
-					});
-				}
-				const closed = await closeActivationWithin(
-					generation.activation,
-					logger,
-					"close NeMo Relay",
-				);
-				if (!closed) this.retainedForClose = generation;
-				else if (this.retainedForClose === generation) {
-					this.retainedForClose = undefined;
+				} else {
+					this.retainForClose(generation, logger);
 				}
 				return;
 			} catch (error) {
-				if (generation) this.retainedForClose = generation;
+				if (generation) this.retainForClose(generation, logger);
 				safeLog(logger, "error", "Failed to stop NeMo Relay", {
 					component: "nemo-relay",
 					error: errorSummary(error),

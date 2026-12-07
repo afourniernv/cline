@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AgentResult } from "@cline/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NemoRelayRuntimeManager, resolveNemoRelayRunContext } from "./runtime";
@@ -12,6 +15,7 @@ function managerFor(
 	return new NemoRelayRuntimeManager({
 		load: async () => harness.modules,
 		explicitPluginsToml,
+		env: {},
 	});
 }
 
@@ -186,26 +190,28 @@ describe("NemoRelayRuntimeManager", () => {
 		expect(harness.relay.flushSubscribers).not.toHaveBeenCalled();
 	});
 
-	it("fails closed when another process host already owns Relay", async () => {
-		const harness = createRelayHarness({ configured: true });
-		harness.initialize.mockRejectedValueOnce(
-			new Error(
-				"conflict: plugin configuration is owned by an active dynamic plugin host",
-			),
-		);
-		const manager = managerFor(harness);
-		const owner = manager.acquire();
-		let executed = false;
+	it.each([
+		"conflict: plugin configuration is owned by an active dynamic plugin host",
+		"conflict: a static plugin configuration is already active; to combine static and dynamic plugins, provide the static components as the base configuration",
+	])("reports to a Relay that another host in the process owns: %s", async (message) => {
+		const harness = createRelayHarness({
+			registrations: [{ kind: "subscriber" }],
+		});
+		harness.initialize.mockRejectedValueOnce(new Error(message));
+		const owner = managerFor(harness).acquire();
+		let instrumented = false;
 
-		expect(await owner.state()).toBe("conflict");
-		await expect(
-			owner.observeRun(runContext, async () => {
-				executed = true;
-				return agentResult();
-			}),
-		).rejects.toMatchObject({ code: "CLINE_RELAY_HOST_CONFLICT" });
-		expect(executed).toBe(false);
+		expect(await owner.state()).toBe("active");
+		await owner.observeRun(runContext, async (instrumentation) => {
+			instrumented = instrumentation !== undefined;
+			return agentResult();
+		});
 		await owner.release();
+
+		expect(instrumented).toBe(true);
+		expect(harness.pushed.map(({ name }) => name)).toEqual(["cline.run"]);
+		expect(harness.relay.flushSubscribers).not.toHaveBeenCalled();
+		expect(harness.close).not.toHaveBeenCalled();
 	});
 
 	it("fails closed when an explicitly selected config cannot initialize", async () => {
@@ -611,6 +617,244 @@ describe("NemoRelayRuntimeManager", () => {
 
 		expect(executions).toBe(1);
 		await owner.release();
+	});
+
+	it.each([
+		"off",
+		" OFF ",
+	])("never loads Relay when CLINE_NEMO_RELAY is %j", async (value) => {
+		const load = vi.fn(
+			async () => createRelayHarness({ configured: true }).modules,
+		);
+		const manager = new NemoRelayRuntimeManager({
+			load,
+			env: {
+				CLINE_NEMO_RELAY: value,
+				CLINE_NEMO_RELAY_PLUGINS_TOML: "/selected/plugins.toml",
+			},
+		});
+		const owner = manager.acquire();
+		let received: unknown = "not called";
+
+		await owner.observeRun(runContext, async (instrumentation) => {
+			received = instrumentation;
+			return agentResult();
+		});
+
+		expect(received).toBeUndefined();
+		expect(await owner.state()).toBe("off");
+		expect(load).not.toHaveBeenCalled();
+		await owner.release();
+	});
+
+	it("reads Relay settings when Relay activates, not when the manager is created", async () => {
+		const harness = createRelayHarness({ configured: true });
+		const env: Record<string, string | undefined> = {};
+		const manager = new NemoRelayRuntimeManager({
+			load: async () => harness.modules,
+			env,
+		});
+		env.CLINE_NEMO_RELAY_PLUGINS_TOML = "/late/plugins.toml";
+		const owner = manager.acquire();
+
+		expect(await owner.state()).toBe("active");
+		expect(harness.initialize).toHaveBeenCalledWith(
+			expect.anything(),
+			"/late/plugins.toml",
+		);
+		await owner.release();
+	});
+
+	it("runs without instrumentation while the owning host has no subscriber", async () => {
+		const harness = createRelayHarness();
+		harness.initialize.mockRejectedValueOnce(
+			new Error(
+				"conflict: plugin configuration is owned by an active dynamic plugin host",
+			),
+		);
+		const owner = managerFor(harness).acquire();
+		let received: unknown = "not called";
+
+		await owner.observeRun(runContext, async (instrumentation) => {
+			received = instrumentation;
+			return agentResult();
+		});
+		await owner.release();
+
+		expect(received).toBeUndefined();
+		expect(harness.pushed).toHaveLength(0);
+	});
+
+	it("refuses runs when the owning host has policy Cline cannot enforce", async () => {
+		const harness = createRelayHarness({
+			registrations: [
+				{ kind: "subscriber" },
+				{ kind: "llm_execution_intercept" },
+			],
+		});
+		harness.initialize.mockRejectedValueOnce(
+			new Error(
+				"conflict: plugin configuration is owned by an active dynamic plugin host",
+			),
+		);
+		const owner = managerFor(harness).acquire();
+
+		expect(await owner.state()).toBe("unsupported");
+		await expect(
+			owner.observeRun(runContext, async () => agentResult()),
+		).rejects.toMatchObject({
+			code: "CLINE_RELAY_EXECUTION_MIDDLEWARE_UNSUPPORTED",
+		});
+		await owner.release();
+		expect(harness.close).not.toHaveBeenCalled();
+	});
+
+	it("retries a failed activation after a backoff instead of failing for the process lifetime", async () => {
+		vi.useFakeTimers();
+		const harness = createRelayHarness({ configured: true });
+		harness.initialize
+			.mockRejectedValueOnce(new Error("initialization failed"))
+			.mockRejectedValueOnce(new Error("initialization failed"));
+		const owner = managerFor(harness).acquire();
+
+		await expect(
+			owner.observeRun(runContext, async () => agentResult()),
+		).rejects.toMatchObject({ code: "CLINE_RELAY_INITIALIZATION_FAILED" });
+		await vi.advanceTimersByTimeAsync(29_999);
+		expect(await owner.state()).toBe("failed");
+		await vi.advanceTimersByTimeAsync(1);
+		expect(await owner.state()).toBe("failed");
+		await vi.advanceTimersByTimeAsync(59_999);
+		expect(await owner.state()).toBe("failed");
+		await vi.advanceTimersByTimeAsync(1);
+		expect(await owner.state()).toBe("active");
+		await owner.observeRun(runContext, async () => agentResult());
+
+		expect(harness.initialize).toHaveBeenCalledTimes(3);
+		expect(harness.pushed).toHaveLength(1);
+		await owner.release();
+	});
+
+	it("shares one retry between concurrent runs", async () => {
+		vi.useFakeTimers();
+		const harness = createRelayHarness({ configured: true });
+		harness.initialize.mockRejectedValueOnce(
+			new Error("initialization failed"),
+		);
+		const owner = managerFor(harness).acquire();
+		expect(await owner.state()).toBe("failed");
+		await vi.advanceTimersByTimeAsync(30_000);
+
+		await Promise.all([
+			owner.state(),
+			owner.observeRun(runContext, async () => agentResult()),
+			owner.observeRun(runContext, async () => agentResult()),
+		]);
+
+		expect(harness.initialize).toHaveBeenCalledTimes(2);
+		expect(harness.pushed).toHaveLength(2);
+		await owner.release();
+	});
+
+	it("retries at once when the selected Relay config file changes", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "cline-relay-"));
+		const path = join(dir, "plugins.toml");
+		writeFileSync(path, "broken");
+		const harness = createRelayHarness({ configured: true });
+		harness.initialize.mockRejectedValueOnce(
+			new Error("invalid plugin config"),
+		);
+		const owner = managerFor(harness, path).acquire();
+		try {
+			expect(await owner.state()).toBe("failed");
+			expect(await owner.state()).toBe("failed");
+			writeFileSync(path, "version = 1\n");
+			expect(await owner.state()).toBe("active");
+			expect(harness.initialize).toHaveBeenCalledTimes(2);
+		} finally {
+			await owner.release();
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("does not retry when the native module is missing", async () => {
+		vi.useFakeTimers();
+		const load = vi.fn(async () => {
+			throw new Error("Cannot find module 'nemo-relay-node'");
+		});
+		const owner = new NemoRelayRuntimeManager({ load, env: {} }).acquire();
+
+		expect(await owner.state()).toBe("unavailable");
+		await vi.advanceTimersByTimeAsync(60 * 60_000);
+		expect(await owner.state()).toBe("unavailable");
+		expect(load).toHaveBeenCalledOnce();
+		await owner.release();
+	});
+
+	it("stops refusing runs once a stuck close finishes in the background", async () => {
+		vi.useFakeTimers();
+		const harness = createRelayHarness({ configured: true });
+		harness.close.mockImplementationOnce(() => new Promise<void>(() => {}));
+		const manager = managerFor(harness);
+		const first = manager.acquire();
+		expect(await first.state()).toBe("active");
+
+		const releasing = first.release();
+		await vi.advanceTimersByTimeAsync(5_000);
+		await releasing;
+		const second = manager.acquire();
+		await expect(
+			second.observeRun(runContext, async () => agentResult()),
+		).rejects.toMatchObject({ code: "CLINE_RELAY_HOST_NOT_REPLACEABLE" });
+
+		await vi.advanceTimersByTimeAsync(30_000);
+		await second.observeRun(runContext, async () => agentResult());
+
+		expect(harness.close).toHaveBeenCalledTimes(2);
+		expect(harness.initialize).toHaveBeenCalledTimes(2);
+		expect(harness.pushed).toHaveLength(1);
+		await second.release();
+	});
+
+	it("logs a failure once while retries keep failing", async () => {
+		vi.useFakeTimers();
+		const harness = createRelayHarness({ configured: true });
+		harness.initialize.mockRejectedValue(new Error("initialization failed"));
+		const logger = { debug: vi.fn(), log: vi.fn(), error: vi.fn() };
+		const owner = managerFor(harness).acquire(logger);
+
+		await owner.state();
+		await vi.advanceTimersByTimeAsync(30_000);
+		await owner.state();
+		await vi.advanceTimersByTimeAsync(60_000);
+		await owner.state();
+
+		expect(harness.initialize).toHaveBeenCalledTimes(3);
+		expect(logger.error).toHaveBeenCalledOnce();
+		await owner.release();
+	});
+
+	it("says when Relay is configured but its native module is missing", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "cline-relay-"));
+		mkdirSync(join(dir, "nemo-relay"));
+		writeFileSync(join(dir, "nemo-relay", "plugins.toml"), "version = 1\n");
+		const logger = { debug: vi.fn(), log: vi.fn(), error: vi.fn() };
+		const owner = new NemoRelayRuntimeManager({
+			load: async () => {
+				throw new Error("Cannot find module 'nemo-relay-node'");
+			},
+			env: { XDG_CONFIG_HOME: dir },
+		}).acquire(logger);
+		try {
+			expect(await owner.state()).toBe("unavailable");
+			expect(logger.log).toHaveBeenCalledWith(
+				expect.stringContaining("NeMo Relay is configured"),
+				expect.anything(),
+			);
+		} finally {
+			await owner.release();
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
 
