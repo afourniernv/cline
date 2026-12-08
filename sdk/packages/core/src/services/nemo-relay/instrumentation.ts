@@ -395,14 +395,12 @@ export class RunInstrumentation implements NemoRelayRunInstrumentation {
 		} catch (error) {
 			this.logFailure("start tool observation", error);
 		}
-		let outcome: "completed" | "failed" = "completed";
 		let output: unknown;
 		let executionFailed = false;
 		let executionError: unknown;
 		try {
 			output = await tool.execute.call(tool, input, context);
 		} catch (error) {
-			outcome = "failed";
 			executionFailed = true;
 			executionError = error;
 		}

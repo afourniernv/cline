@@ -315,8 +315,8 @@ describe("NemoRelay runtime instrumentation", () => {
 		});
 
 		expect(withoutRelay).toHaveLength(2);
-		expect(withoutRelay[0]).toMatch(/Available skills: pdf\.$/);
-		expect(withoutRelay[1]).toMatch(/Available skills: pdf, changelog\.$/);
+		expect(withoutRelay[0]).toMatch(/Available skills:\n- pdf$/);
+		expect(withoutRelay[1]).toMatch(/Available skills:\n- pdf\n- changelog$/);
 		expect(withRelay).toEqual(withoutRelay);
 		expect(harness.toolStarts).toHaveLength(1);
 	});
