@@ -214,6 +214,31 @@ describe("NemoRelayRuntimeManager", () => {
 		expect(harness.close).not.toHaveBeenCalled();
 	});
 
+	it("does not ignore an explicitly selected config when another host owns Relay", async () => {
+		const harness = createRelayHarness({
+			registrations: [{ kind: "subscriber" }],
+		});
+		harness.initialize.mockRejectedValueOnce(
+			new Error(
+				"conflict: plugin configuration is owned by an active dynamic plugin host",
+			),
+		);
+		const owner = managerFor(harness, "/selected/plugins.toml").acquire();
+		const execute = vi.fn(async () => agentResult());
+
+		expect(await owner.state()).toBe("failed");
+		await expect(owner.observeRun(runContext, execute)).rejects.toMatchObject({
+			code: "CLINE_RELAY_HOST_CONFLICT",
+			message: expect.stringContaining("explicitly selected configuration"),
+		});
+		await owner.release();
+
+		expect(execute).not.toHaveBeenCalled();
+		expect(harness.pushed).toHaveLength(0);
+		expect(harness.relay.flushSubscribers).not.toHaveBeenCalled();
+		expect(harness.close).not.toHaveBeenCalled();
+	});
+
 	it("fails closed when an explicitly selected config cannot initialize", async () => {
 		const harness = createRelayHarness({ configured: true });
 		harness.initialize.mockRejectedValueOnce(

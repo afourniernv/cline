@@ -118,6 +118,9 @@ function blockingRuntimeMessage(
 	if (state === "unsupported") {
 		return "Configured NeMo Relay policy cannot be enforced by Cline's observation-only integration";
 	}
+	if (code === "CLINE_RELAY_HOST_CONFLICT") {
+		return "Another host owns NeMo Relay, so Cline cannot activate its explicitly selected configuration";
+	}
 	if (code === "CLINE_RELAY_INITIALIZATION_FAILED") {
 		return "NeMo Relay is installed but could not initialize; Cline will not bypass user- or system-managed policy";
 	}
@@ -704,13 +707,17 @@ export class NemoRelayRuntimeManager {
 				explicitPluginsToml,
 			);
 		} catch (error) {
-			if (isHostConflict(error)) return this.attach(modules, logger);
+			const hostConflict = isHostConflict(error);
+			if (hostConflict && !explicitPluginsToml)
+				return this.attach(modules, logger);
 			this.logStateChange(logger, "failed", error);
 			return {
 				state: "failed",
-				blockingCode: explicitPluginsToml
-					? "CLINE_RELAY_CONFIGURATION_REQUIRED"
-					: "CLINE_RELAY_INITIALIZATION_FAILED",
+				blockingCode: hostConflict
+					? "CLINE_RELAY_HOST_CONFLICT"
+					: explicitPluginsToml
+						? "CLINE_RELAY_CONFIGURATION_REQUIRED"
+						: "CLINE_RELAY_INITIALIZATION_FAILED",
 			};
 		}
 
