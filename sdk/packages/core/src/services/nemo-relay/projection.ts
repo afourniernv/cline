@@ -9,6 +9,7 @@ const MAX_MESSAGE_BYTES = 32 * 1024;
 const MAX_SYSTEM_PROMPT_BYTES = 16 * 1024;
 const MAX_TOOL_BYTES = 8 * 1024;
 const MAX_TOOL_DETAIL_BYTES = 32 * 1024;
+const MAX_TOOL_NAME_BYTES = 512;
 const MAX_REQUEST_FIELD_BYTES = 8 * 1024;
 const MAX_TEXT_CHARS = 64 * 1024;
 const MAX_PROJECTION_DEPTH = 16;
@@ -290,7 +291,10 @@ function projectTools(
 			detailBytes += bytes;
 		} else {
 			omissions.add("tools_truncated");
-			projected.push({ name: boundedMetadataId(tool.name) });
+			projected.push(
+				projectJson({ name: boundedMetadataId(tool.name) }, MAX_TOOL_NAME_BYTES)
+					.value,
+			);
 		}
 	}
 	if (tools.length > MAX_COLLECTION_ITEMS) omissions.add("tools_truncated");

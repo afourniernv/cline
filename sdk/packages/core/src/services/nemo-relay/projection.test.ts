@@ -371,6 +371,33 @@ describe("NemoRelay model request projection", () => {
 		);
 	});
 
+	it.each([
+		"界",
+		"\u0001",
+	])("bounds tool names by their serialized bytes: %j", (character) => {
+		const request = modelRequest(
+			[textMessage("latest", "user", `HEAD ${"x".repeat(40_000)} TAIL`)],
+			{
+				systemPrompt: "s".repeat(20_000),
+				tools: Array.from({ length: 256 }, (_, index) => ({
+					name: `${character.repeat(250)}${index}`,
+					description: "d".repeat(20_000),
+					inputSchema: { type: "object" },
+				})),
+			},
+		);
+		const original = structuredClone(request);
+		const { value, omissionReasons } = projectModelRequest(request);
+		const projected = clineRequest(value);
+
+		expect(jsonBytes(value)).toBeLessThanOrEqual(EVENT_LIMIT);
+		expect(projected.tools).toHaveLength(256);
+		expect(projected.messages.at(-1)?.id).toBe("latest");
+		expect(JSON.stringify(projected.messages.at(-1))).toMatch(/HEAD .* TAIL/);
+		expect(omissionReasons).toContain("tools_truncated");
+		expect(request).toEqual(original);
+	});
+
 	it("projects a 2 MB request quickly", () => {
 		const request = modelRequest(session(100, 20_000), {
 			systemPrompt: "s".repeat(100_000),
