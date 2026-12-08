@@ -211,8 +211,8 @@ export class RelayRunInstrumentation implements NemoRelayRunInstrumentation {
 		} catch (error) {
 			this.logFailure("start model observation", error);
 		}
-		if (projectedRequest.omissionReason) {
-			this.metrics.omission("model", projectedRequest.omissionReason);
+		for (const reason of projectedRequest.omissionReasons) {
+			this.metrics.omission("model", reason);
 		}
 		let text = "";
 		let reasoning = "";

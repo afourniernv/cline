@@ -203,6 +203,14 @@ describe("NemoRelay runtime instrumentation", () => {
 				"history_truncated",
 			],
 		});
+		expect(
+			harness.metrics
+				.filter(({ name }) => name === "cline.agent.observation.omitted")
+				.flatMap(({ measurements }) => measurements),
+		).toMatchObject([
+			{ attributes: { reason: "system_prompt_truncated" } },
+			{ attributes: { reason: "history_truncated" } },
+		]);
 	});
 
 	it("passes Cline's request codec to Relay where the runtime supports it", async () => {
