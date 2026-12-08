@@ -47,7 +47,8 @@ in-process observability. Standard installs include it automatically on
 supported runtimes; no separate installation or feature flag is required.
 Cline's default local runtime discovers configured plugins when execution
 begins. With no enabled components or selected dynamic plugins, Cline creates no
-Relay run scopes or metrics. See [NeMo Relay observability](./DOC.md#nemo-relay-observability)
+Relay run scopes or metrics. Set `CLINE_NEMO_RELAY=off` before starting Cline to
+disable the integration. See [NeMo Relay observability](./DOC.md#nemo-relay-observability)
 for support boundaries and exporter setup.
 
 ## SDK Skill

@@ -59,6 +59,15 @@ Cline creates no Relay run scopes or metrics. To select another file, set
 Cline process. The selected file replaces the user file; the system file still
 applies above it.
 
+Set `CLINE_NEMO_RELAY=off` before starting Cline to skip Relay loading and
+instrumentation. Restart Cline after changing this setting. It does not stop
+Relay owned by another host in the same process.
+
+Without an explicitly selected file, Cline can report to another host's active
+Relay configuration, provided it contains no execution policy Cline cannot
+enforce. Cline never flushes or closes that host's activation. With an explicit
+file, Cline refuses the run instead of silently ignoring the selected config.
+
 Cline's packaged CLI, VS Code extension, Desktop app, and prebuilt remote-helper
 binaries do not yet stage the native Relay library. Relay 0.11.1 requires
 Node 24.13.1 or later and does not publish a macOS x64 Node artifact, so those
@@ -71,9 +80,16 @@ The observation-only integration records:
 - tool callback inputs and results after Cline policy and approval; and
 - run, model, tool, and observation-coverage measurements.
 
-Model data is a partial Cline projection, not a provider-wire request. Tool data
-does not include denied calls, incremental updates, provider-owned tools, or
-nested work inside an MCP server. Thrown tool errors include a bounded error
+Model data is a partial Cline projection, not a provider-wire request. Request
+copies retain the newest messages in chronological order within a 256 KiB JSON
+budget; long text keeps its beginning and end, and omissions are recorded. On
+Node 24.13.1 or later, a Cline request codec exposes typed messages to ATIF,
+OpenInference, and GenAI exporters. ATIF and OpenInference also receive model
+token usage and cost. GenAI response usage remains unavailable because Relay's
+Node manual end-call API does not accept a response codec.
+
+Tool data does not include denied calls, incremental updates, provider-owned
+tools, or nested work inside an MCP server. Thrown tool errors include a bounded error
 type, not the message. A marked child inherits parentage only when it starts in
 the active Relay context; detached or queued work has no guaranteed parentage.
 
@@ -127,8 +143,12 @@ the skills tool is unavailable is outside this boundary. Skill measurements
 show association only; they do not prove that a skill caused the run outcome.
 Cost is Cline's estimate, not a billing record.
 
-The final owner drains accepted runs, flushes subscribers, and closes Relay,
-with a five-second bound for each stage. An unavailable native binding is
+The final owner drains accepted runs, flushes subscribers, and closes its owned
+Relay activation, with a five-second bound for each stage. Failed activations
+are retried on a subsequent run after 30 seconds, doubling up to 10 minutes;
+a change to the selected, user, or system configuration file bypasses that
+delay. A timed-out shutdown retains the activation and retries closing it in
+the background before allowing a replacement. An unavailable native binding is
 fail-open only when no explicit file was selected. Explicit-configuration,
 initialization, inspection, ownership, and unsupported-policy failures block
 runs. Hosts must await `dispose()` or `close()`; abrupt exit cannot guarantee

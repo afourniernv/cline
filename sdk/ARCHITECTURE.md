@@ -175,6 +175,11 @@ reference-counted activation, while each run receives an isolated Relay scope
 stack. A marked child inherits parentage only when it starts inside the active
 Relay context; detached or queued work has no guaranteed Relay parentage.
 
+`CLINE_NEMO_RELAY=off` skips Cline's Relay initialization. Otherwise, when another
+host already owns Relay, Cline can attach without taking ownership unless Cline
+has an explicitly selected configuration file. That file must not be silently
+ignored. Attached Cline owners neither flush nor close the external activation.
+
 Cline uses Relay's manual lifecycle APIs to observe bounded copies of normalized
 model traffic and post-approval tool calls. Sanitizers may change exported
 copies but not Cline's provider or tool payloads. Cline rejects configurations
@@ -185,6 +190,11 @@ closes the activation, with a five-second bound per stage. An unavailable native
 binding is fail-open only when no explicit configuration was selected. Explicit
 configuration, initialization, inspection, ownership, and unsupported-policy
 failures block runs.
+
+Failed activations retry on subsequent runs with 30-second exponential backoff,
+capped at 10 minutes; configuration-file changes bypass the delay. Failed or
+timed-out shutdown retains the owned activation and retries in the background
+so a new generation cannot replace an activation that is still in use.
 
 ### Hub-Backed Runtime
 
