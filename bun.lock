@@ -694,7 +694,7 @@
         "skills": "1.7.2",
       },
       "optionalDependencies": {
-        "nemo-relay-node": "0.11.1",
+        "nemo-relay-node": "0.11.3",
       },
       "peerDependencies": {
         "posthog-node": "^5.8.0",
@@ -4198,21 +4198,21 @@
 
     "negotiator": ["negotiator@1.1.0", "", { "dependencies": { "content-type": "^2.1.0" } }, "sha512-NMPBRMJgiQHjbd8phG3Vebdx4kZ1H121rbl5IkMqeOsahptB9BKo/d7oJ3zTXqTgagn2bWlNSXkh0QUGM31RYg=="],
 
-    "nemo-relay-node": ["nemo-relay-node@0.11.1", "", { "optionalDependencies": { "nemo-relay-node-darwin-arm64": "0.11.1", "nemo-relay-node-linux-arm64-gnu": "0.11.1", "nemo-relay-node-linux-arm64-musl": "0.11.1", "nemo-relay-node-linux-x64-gnu": "0.11.1", "nemo-relay-node-linux-x64-musl": "0.11.1", "nemo-relay-node-win32-arm64-msvc": "0.11.1", "nemo-relay-node-win32-x64-msvc": "0.11.1" } }, "sha512-I+8HFrBf4VShz1R0d7IJgMuq/pMTcjGPEuB6tNpxoLVqr+GMelDcjYQMb+YofzF3rHXQMQHKhIekEbid4arW7g=="],
+    "nemo-relay-node": ["nemo-relay-node@0.11.3", "", { "optionalDependencies": { "nemo-relay-node-darwin-arm64": "0.11.3", "nemo-relay-node-linux-arm64-gnu": "0.11.3", "nemo-relay-node-linux-arm64-musl": "0.11.3", "nemo-relay-node-linux-x64-gnu": "0.11.3", "nemo-relay-node-linux-x64-musl": "0.11.3", "nemo-relay-node-win32-arm64-msvc": "0.11.3", "nemo-relay-node-win32-x64-msvc": "0.11.3" } }, "sha512-iJbSoYzUqqWovL9zdRuUUMwupST/pIORMyciXGXQ4qdYOfvxLNbGtlzdLJKI3IlEiEegjmsV05pk4A+E0OCL7w=="],
 
-    "nemo-relay-node-darwin-arm64": ["nemo-relay-node-darwin-arm64@0.11.1", "", { "os": "darwin", "cpu": "arm64" }, "sha512-+uBrNmzKgXymuATFu5I1QHm5+BUHOAT8f/zsCSIZgJrgRwwsG4wd7hwdFZ1Vee85r/+kkbiyiPxqop3XKQDHrQ=="],
+    "nemo-relay-node-darwin-arm64": ["nemo-relay-node-darwin-arm64@0.11.3", "", { "os": "darwin", "cpu": "arm64" }, "sha512-PvT2NxqcAJRM6MzICLJCmMfShB33fvF3LOLauFOBsIkjfSb8QXRsFHkqYnVR51cXTSM8Vaws8B6A9EC927VHEg=="],
 
-    "nemo-relay-node-linux-arm64-gnu": ["nemo-relay-node-linux-arm64-gnu@0.11.1", "", { "os": "linux", "cpu": "arm64" }, "sha512-d2gxYEd7dL5vgMDrYWZ4A+BqBc7/nIrJkTCbGPGYHL9U2orB98KIEN2NvVBYikJx8YEsAhrOjj9jn5Sisf4LbQ=="],
+    "nemo-relay-node-linux-arm64-gnu": ["nemo-relay-node-linux-arm64-gnu@0.11.3", "", { "os": "linux", "cpu": "arm64" }, "sha512-eepK6v3v3qQQioza0Gv5lL00rd94V/IDUGLB1/hciDy91p2l/2fUFaty5o3l+K1nv4A9pxU6RMR+HWt89uSuxw=="],
 
-    "nemo-relay-node-linux-arm64-musl": ["nemo-relay-node-linux-arm64-musl@0.11.1", "", { "os": "linux", "cpu": "arm64" }, "sha512-1Is6tphSZzJqbM4vx6dYRBLN/A2JOspwsrCyvIXTmLYm/ntbUaPkBA8RjRUpzt/v6rPoYrAWsrzFYfZqL22v4w=="],
+    "nemo-relay-node-linux-arm64-musl": ["nemo-relay-node-linux-arm64-musl@0.11.3", "", { "os": "linux", "cpu": "arm64" }, "sha512-SHpbAoYf8TjF50A71MjSjTtep4fgKgi89sN1qLLRWRO5/wK7JiLseeV8J+xJ/FNE1oOEs94zVryjaIGXHcuSQw=="],
 
-    "nemo-relay-node-linux-x64-gnu": ["nemo-relay-node-linux-x64-gnu@0.11.1", "", { "os": "linux", "cpu": "x64" }, "sha512-7+DBNjDsCZL2JGpeOfE7nOnzKpirMIgGihQ3Te08EZ+Rn/dEqvM5SwUb91vL4wFINmxYEew3HH1vRSQTdq0Qsw=="],
+    "nemo-relay-node-linux-x64-gnu": ["nemo-relay-node-linux-x64-gnu@0.11.3", "", { "os": "linux", "cpu": "x64" }, "sha512-vNRT4CEV4L5xBbZ8h0oaWGcDIo33zk8LzWIvmo4Rb77Vqo6FFgFzzSrsOHFrmFtQLymWShSA6hWKXTJvNAGh0w=="],
 
-    "nemo-relay-node-linux-x64-musl": ["nemo-relay-node-linux-x64-musl@0.11.1", "", { "os": "linux", "cpu": "x64" }, "sha512-AsaCjlfbHIMjNKTf7Nm9auIsszUxH0RpLE5GxeMbt+MVq9+yrbB+5AYShdjKVEFbsnaMQhqMbbIR0h9gvSFIow=="],
+    "nemo-relay-node-linux-x64-musl": ["nemo-relay-node-linux-x64-musl@0.11.3", "", { "os": "linux", "cpu": "x64" }, "sha512-W+oWQyjXmh3sOLCmbtj+LijBQ6iN+nPdvWJV4+2n+7RbUIRtMhiSIgeWEqVzM96EnRbVIOXWQKj5deN9o+mf5Q=="],
 
-    "nemo-relay-node-win32-arm64-msvc": ["nemo-relay-node-win32-arm64-msvc@0.11.1", "", { "os": "win32", "cpu": "arm64" }, "sha512-AGunMilJAXtlFPuv58zcafKdotHdQznaN3I+x9a4b5ubBsSsY+uZ/r/M+6nEmgTV9ly01ZjxHoGLzbZ+shzyQQ=="],
+    "nemo-relay-node-win32-arm64-msvc": ["nemo-relay-node-win32-arm64-msvc@0.11.3", "", { "os": "win32", "cpu": "arm64" }, "sha512-OAX98g2JtTy3NtaJ2tAXXLjWJi9xfl7pe8XHxszf9HoBat88YJoykidVJX8+pwulGWZxuHcQWEXooVVkaOYYDQ=="],
 
-    "nemo-relay-node-win32-x64-msvc": ["nemo-relay-node-win32-x64-msvc@0.11.1", "", { "os": "win32", "cpu": "x64" }, "sha512-y36QzOe0YtjhDYedCVbX/4ojxcouqxtl0ifJP3J6x/quwNSvYB3dm9gd1t8edOaKB2JM6x4kbatgWeSpJB/Nbg=="],
+    "nemo-relay-node-win32-x64-msvc": ["nemo-relay-node-win32-x64-msvc@0.11.3", "", { "os": "win32", "cpu": "x64" }, "sha512-MscO276vegz2PmvRZMbi0F6Ft61eQzMQE3CxJlLLO7BrcTGqJ8Q/bX9ebJuNa+2Xrk8ox6LSDKCJFZ0fvUCVjw=="],
 
     "netmask": ["netmask@2.1.1", "", {}, "sha512-eonl3sLUha+S1GzTPxychyhnUzKyeQkZ7jLjKrBagJgPla13F+uQ71HgpFefyHgqrjEbCPkDArxYsjY8/+gLKA=="],
 
