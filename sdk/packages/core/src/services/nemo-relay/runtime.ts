@@ -16,7 +16,11 @@ import type {
 	RelayPluginModule,
 	RelayScopeHandle,
 } from "./contracts";
-import { errorSummary, RunInstrumentation, safeLog } from "./instrumentation";
+import {
+	errorSummary,
+	logRelayDiagnostic,
+	RelayRunInstrumentation,
+} from "./instrumentation";
 
 export type {
 	NemoRelayMode,
@@ -260,14 +264,14 @@ function logState(
 	configured = false,
 ): void {
 	if (state === "active") {
-		safeLog(logger, "log", "NeMo Relay integration active", {
+		logRelayDiagnostic(logger, "log", "NeMo Relay integration active", {
 			component: "nemo-relay",
 			state,
 		});
 		return;
 	}
 	if (state === "off") {
-		safeLog(
+		logRelayDiagnostic(
 			logger,
 			"log",
 			`NeMo Relay integration is off (${RELAY_MODE_ENV}=off)`,
@@ -279,14 +283,19 @@ function logState(
 		return;
 	}
 	if (state === "disabled") {
-		safeLog(logger, "debug", "NeMo Relay found no configured components", {
-			component: "nemo-relay",
-			state,
-		});
+		logRelayDiagnostic(
+			logger,
+			"debug",
+			"NeMo Relay found no configured components",
+			{
+				component: "nemo-relay",
+				state,
+			},
+		);
 		return;
 	}
 	if (state === "unavailable") {
-		safeLog(
+		logRelayDiagnostic(
 			logger,
 			configured ? "log" : "debug",
 			configured
@@ -297,7 +306,7 @@ function logState(
 		return;
 	}
 	if (state === "unsupported") {
-		safeLog(
+		logRelayDiagnostic(
 			logger,
 			"error",
 			"Cline could not establish that the active NeMo Relay configuration is observation-only; Cline will refuse the run rather than bypass policy",
@@ -305,7 +314,7 @@ function logState(
 		);
 		return;
 	}
-	safeLog(logger, "error", "NeMo Relay initialization failed", {
+	logRelayDiagnostic(logger, "error", "NeMo Relay initialization failed", {
 		component: "nemo-relay",
 		state,
 		error: errorSummary(error),
@@ -355,7 +364,7 @@ async function closeActivationWithin(
 			SHUTDOWN_STEP_TIMEOUT_MS,
 		);
 		if (!closed) {
-			safeLog(
+			logRelayDiagnostic(
 				logger,
 				"error",
 				`Timed out ${operation}; leaving NeMo Relay loaded`,
@@ -366,7 +375,7 @@ async function closeActivationWithin(
 		}
 		return closed;
 	} catch (error) {
-		safeLog(logger, "error", `Failed to ${operation}`, {
+		logRelayDiagnostic(logger, "error", `Failed to ${operation}`, {
 			component: "nemo-relay",
 			error: errorSummary(error),
 		});
@@ -380,10 +389,14 @@ export class NemoRelayRuntimeManager {
 	private readonly env: Readonly<Record<string, string | undefined>>;
 	private owners = 0;
 	private generation?: Promise<RuntimeGeneration>;
-	private retry?: { at: number; attempts: number; fingerprint: string };
+	private activationRetry?: {
+		at: number;
+		attempts: number;
+		fingerprint: string;
+	};
 	private retainedForClose?: OwnedActivation;
-	private closeRetry?: ReturnType<typeof setTimeout>;
-	private closing: Promise<void> = Promise.resolve();
+	private closeRetryTimer?: ReturnType<typeof setTimeout>;
+	private shutdownPromise: Promise<void> = Promise.resolve();
 	private loggedState?: NemoRelayState;
 
 	constructor(options: NemoRelayRuntimeManagerOptions = {}) {
@@ -452,7 +465,7 @@ export class NemoRelayRuntimeManager {
 				(registration) => registration.kind === "subscriber",
 			);
 		} catch (error) {
-			safeLog(
+			logRelayDiagnostic(
 				logger,
 				"error",
 				"Cline could not inspect active NeMo Relay registrations; refusing the run",
@@ -507,10 +520,15 @@ export class NemoRelayRuntimeManager {
 			try {
 				stack = relay.createScopeStack();
 			} catch {
-				safeLog(logger, "debug", "Failed to create NeMo Relay run context", {
-					component: "nemo-relay",
-					error: errorSummary(error),
-				});
+				logRelayDiagnostic(
+					logger,
+					"debug",
+					"Failed to create NeMo Relay run context",
+					{
+						component: "nemo-relay",
+						error: errorSummary(error),
+					},
+				);
 				return execute();
 			}
 		}
@@ -529,10 +547,15 @@ export class NemoRelayRuntimeManager {
 			return (await wrapped) as T;
 		} catch (error) {
 			if (scopedExecution) return await scopedExecution;
-			safeLog(logger, "debug", "Failed to enter NeMo Relay run context", {
-				component: "nemo-relay",
-				error: errorSummary(error),
-			});
+			logRelayDiagnostic(
+				logger,
+				"debug",
+				"Failed to enter NeMo Relay run context",
+				{
+					component: "nemo-relay",
+					error: errorSummary(error),
+				},
+			);
 			return execute();
 		}
 	}
@@ -562,17 +585,24 @@ export class NemoRelayRuntimeManager {
 				context.cwd ? { cwd: context.cwd } : null,
 			);
 		} catch (error) {
-			safeLog(logger, "debug", "Failed to start NeMo Relay run observation", {
-				component: "nemo-relay",
-				error: errorSummary(error),
-			});
+			logRelayDiagnostic(
+				logger,
+				"debug",
+				"Failed to start NeMo Relay run observation",
+				{
+					component: "nemo-relay",
+					error: errorSummary(error),
+				},
+			);
 			return execute();
 		}
 
 		let result: T | undefined;
 		let threw = false;
 		try {
-			result = await execute(new RunInstrumentation(relay, handle, logger));
+			result = await execute(
+				new RelayRunInstrumentation(relay, handle, logger),
+			);
 			return result;
 		} catch (error) {
 			threw = true;
@@ -588,7 +618,7 @@ export class NemoRelayRuntimeManager {
 							: {}),
 				});
 			} catch (error) {
-				safeLog(
+				logRelayDiagnostic(
 					logger,
 					"debug",
 					"Failed to finish NeMo Relay run observation",
@@ -603,10 +633,10 @@ export class NemoRelayRuntimeManager {
 
 	private ensureGeneration(logger?: BasicLogger): Promise<RuntimeGeneration> {
 		if (this.generation && !this.retryDue()) return this.generation;
-		const attempts = this.retry?.attempts ?? 0;
+		const attempts = this.activationRetry?.attempts ?? 0;
 		const fingerprint = this.configFingerprint();
-		this.retry = undefined;
-		const generation: Promise<RuntimeGeneration> = this.closing
+		this.activationRetry = undefined;
+		const generation: Promise<RuntimeGeneration> = this.shutdownPromise
 			.then<RuntimeGeneration>(() =>
 				this.retainedForClose
 					? {
@@ -624,7 +654,7 @@ export class NemoRelayRuntimeManager {
 			})
 			.then((settled) => {
 				if (this.generation === generation && isRetryable(settled)) {
-					this.retry = {
+					this.activationRetry = {
 						at: Date.now() + retryDelay(attempts + 1),
 						attempts: attempts + 1,
 						fingerprint,
@@ -637,10 +667,11 @@ export class NemoRelayRuntimeManager {
 	}
 
 	private retryDue(): boolean {
-		const retry = this.retry;
-		if (!retry || this.retainedForClose) return false;
+		const activationRetry = this.activationRetry;
+		if (!activationRetry || this.retainedForClose) return false;
 		return (
-			Date.now() >= retry.at || this.configFingerprint() !== retry.fingerprint
+			Date.now() >= activationRetry.at ||
+			this.configFingerprint() !== activationRetry.fingerprint
 		);
 	}
 
@@ -840,7 +871,7 @@ export class NemoRelayRuntimeManager {
 		}
 		if (this.loggedState !== "active") {
 			this.loggedState = "active";
-			safeLog(
+			logRelayDiagnostic(
 				logger,
 				"log",
 				"NeMo Relay is owned by another host in this process; Cline will report to that host's Relay",
@@ -875,20 +906,20 @@ export class NemoRelayRuntimeManager {
 		attempt = 1,
 	): void {
 		this.retainedForClose = generation;
-		if (this.closeRetry) return;
-		this.closeRetry = setTimeout(() => {
-			this.closeRetry = undefined;
-			this.closing = this.closing.then(async () => {
+		if (this.closeRetryTimer) return;
+		this.closeRetryTimer = setTimeout(() => {
+			this.closeRetryTimer = undefined;
+			this.shutdownPromise = this.shutdownPromise.then(async () => {
 				const retained = this.retainedForClose;
 				if (!retained) return;
 				try {
 					if (await this.shutdown(retained, logger)) {
 						this.retainedForClose = undefined;
-						if (this.retry) this.retry.at = 0;
+						if (this.activationRetry) this.activationRetry.at = 0;
 						return;
 					}
 				} catch (error) {
-					safeLog(logger, "error", "Failed to stop NeMo Relay", {
+					logRelayDiagnostic(logger, "error", "Failed to stop NeMo Relay", {
 						component: "nemo-relay",
 						error: errorSummary(error),
 					});
@@ -896,7 +927,7 @@ export class NemoRelayRuntimeManager {
 				this.retainForClose(retained, logger, attempt + 1);
 			});
 		}, retryDelay(attempt));
-		this.closeRetry.unref?.();
+		this.closeRetryTimer.unref?.();
 	}
 
 	private async shutdown(
@@ -909,7 +940,7 @@ export class NemoRelayRuntimeManager {
 			SHUTDOWN_STEP_TIMEOUT_MS,
 		);
 		if (!drained) {
-			safeLog(
+			logRelayDiagnostic(
 				logger,
 				"error",
 				"Timed out waiting for active NeMo Relay runs; leaving the activation loaded",
@@ -923,7 +954,7 @@ export class NemoRelayRuntimeManager {
 				SHUTDOWN_STEP_TIMEOUT_MS,
 			);
 			if (!flushed) {
-				safeLog(
+				logRelayDiagnostic(
 					logger,
 					"error",
 					"Timed out draining NeMo Relay subscribers; leaving the activation loaded",
@@ -932,10 +963,15 @@ export class NemoRelayRuntimeManager {
 				return false;
 			}
 		} catch (error) {
-			safeLog(logger, "error", "Failed to flush NeMo Relay subscribers", {
-				component: "nemo-relay",
-				error: errorSummary(error),
-			});
+			logRelayDiagnostic(
+				logger,
+				"error",
+				"Failed to flush NeMo Relay subscribers",
+				{
+					component: "nemo-relay",
+					error: errorSummary(error),
+				},
+			);
 		}
 		return closeActivationWithin(
 			generation.activation,
@@ -951,10 +987,10 @@ export class NemoRelayRuntimeManager {
 
 		const generationPromise = this.generation;
 		this.generation = undefined;
-		this.retry = undefined;
+		this.activationRetry = undefined;
 		this.loggedState = undefined;
-		const precedingClose = this.closing;
-		this.closing = precedingClose.then(async () => {
+		const precedingClose = this.shutdownPromise;
+		this.shutdownPromise = precedingClose.then(async () => {
 			let generation: OwnedActivation | undefined;
 			try {
 				const resolvedGeneration = generationPromise
@@ -988,28 +1024,28 @@ export class NemoRelayRuntimeManager {
 				return;
 			} catch (error) {
 				if (generation) this.retainForClose(generation, logger);
-				safeLog(logger, "error", "Failed to stop NeMo Relay", {
+				logRelayDiagnostic(logger, "error", "Failed to stop NeMo Relay", {
 					component: "nemo-relay",
 					error: errorSummary(error),
 				});
 			}
 		});
-		await this.closing;
+		await this.shutdownPromise;
 	}
 }
 
-const processRuntime = new NemoRelayRuntimeManager();
+const processRelayRuntime = new NemoRelayRuntimeManager();
 
 export function acquireNemoRelayRuntime(
 	logger?: BasicLogger,
 ): NemoRelayRuntimeOwner {
-	return processRuntime.acquire(logger);
+	return processRelayRuntime.acquire(logger);
 }
 
 export function borrowNemoRelayRuntime(
 	logger?: BasicLogger,
 ): NemoRelayRunObserver {
-	return processRuntime.borrow(logger);
+	return processRelayRuntime.borrow(logger);
 }
 
 export function resolveNemoRelayRunContext(

@@ -1,7 +1,7 @@
 import type { AgentMessage } from "@cline/shared";
 import { describe, expect, it } from "vitest";
 import type { RelayJson } from "./contracts";
-import { projectModelRequest } from "./projection";
+import { projectModelRequestForRelay } from "./projection";
 import {
 	decodeClineRequest,
 	encodeClineRequest,
@@ -23,7 +23,7 @@ function message(
 }
 
 function projectedRequest(): RelayJson {
-	return projectModelRequest({
+	return projectModelRequestForRelay({
 		systemPrompt: "You are Cline.",
 		messages: [
 			message("u1", "user", [

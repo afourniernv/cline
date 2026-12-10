@@ -387,7 +387,7 @@ export class SessionRuntime {
 	private readonly createAgentRuntimeImpl: (
 		config: Parameters<typeof createAgentRuntime>[0],
 	) => AgentRuntime;
-	private readonly nemoRelay: NemoRelayRunObserver;
+	private readonly nemoRelayObserver: NemoRelayRunObserver;
 	private readonly nemoRelayRunContext: NemoRelayRunContext;
 
 	/** Stable run id for the active run. */
@@ -452,7 +452,8 @@ export class SessionRuntime {
 		this.telemetry = deps.telemetry ?? config.telemetry;
 		this.createAgentRuntimeImpl =
 			deps.createAgentRuntimeImpl ?? createAgentRuntime;
-		this.nemoRelay = deps.nemoRelay ?? borrowNemoRelayRuntime(this.logger);
+		this.nemoRelayObserver =
+			deps.nemoRelay ?? borrowNemoRelayRuntime(this.logger);
 		this.nemoRelayRunContext =
 			deps.nemoRelayRunContext ?? resolveNemoRelayRunContext(this.config);
 
@@ -814,9 +815,9 @@ export class SessionRuntime {
 	private executeRun(input: SessionRunInput): Promise<AgentResult> {
 		this.abortRequested = false;
 		this.abortReason = undefined;
-		const execute = (instrumentation?: NemoRelayRunInstrumentation) =>
-			this.executeRunWithAuthRetry(input, instrumentation);
-		const execution = this.nemoRelay.observeRun(
+		const execute = (relayInstrumentation?: NemoRelayRunInstrumentation) =>
+			this.executeRunWithAuthRetry(input, relayInstrumentation);
+		const execution = this.nemoRelayObserver.observeRun(
 			{ ...this.nemoRelayRunContext },
 			execute,
 		);
@@ -895,9 +896,9 @@ export class SessionRuntime {
 	 */
 	private async executeRunWithAuthRetry(
 		input: SessionRunInput,
-		instrumentation?: NemoRelayRunInstrumentation,
+		relayInstrumentation?: NemoRelayRunInstrumentation,
 	): Promise<AgentResult> {
-		const result = await this.executeRunInternal(input, instrumentation);
+		const result = await this.executeRunInternal(input, relayInstrumentation);
 		if (
 			result.finishReason !== "error" ||
 			!this.config.onAuthError ||
@@ -911,7 +912,7 @@ export class SessionRuntime {
 		}
 		const retryResult = await this.executeRunInternal(
 			{ isContinue: true },
-			instrumentation,
+			relayInstrumentation,
 		);
 		captureAuthRunRetry(this.telemetry, this.config.providerId, {
 			recovered: retryResult.finishReason !== "error",
@@ -921,7 +922,7 @@ export class SessionRuntime {
 
 	private async executeRunInternal(
 		input: SessionRunInput,
-		instrumentation?: NemoRelayRunInstrumentation,
+		relayInstrumentation?: NemoRelayRunInstrumentation,
 	): Promise<AgentResult> {
 		if (this.shutdownCalled) {
 			throw new Error(
@@ -982,8 +983,8 @@ export class SessionRuntime {
 			this.logger,
 			this.telemetry,
 		);
-		const agentModel = instrumentation
-			? instrumentation.wrapModel(
+		const agentModel = relayInstrumentation
+			? relayInstrumentation.wrapModel(
 					baseAgentModel,
 					this.config.providerId,
 					this.config.modelId,
@@ -1026,7 +1027,7 @@ export class SessionRuntime {
 		);
 		const tools = toolCallingDisabled
 			? []
-			: (instrumentation?.wrapTools(availableTools) ?? availableTools);
+			: (relayInstrumentation?.wrapTools(availableTools) ?? availableTools);
 		const systemPrompt = await this.composeSystemPrompt(
 			new Set(tools.map((tool) => tool.name)),
 		);

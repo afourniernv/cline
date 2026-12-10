@@ -301,7 +301,7 @@ function projectTools(
 	return projected;
 }
 
-export function projectModelRequest(request: AgentModelRequest): {
+export function projectModelRequestForRelay(request: AgentModelRequest): {
 	value: RelayJson;
 	omissionReasons: ObservationOmissionReason[];
 } {

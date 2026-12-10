@@ -21,7 +21,7 @@ import {
 	type ObservationOmissionReason,
 	PROJECTION_VERSION,
 	projectJson,
-	projectModelRequest,
+	projectModelRequestForRelay,
 } from "./projection";
 import {
 	decodeClineRequest,
@@ -55,7 +55,7 @@ export function errorSummary(error: unknown): { name: string } {
 	}
 }
 
-export function safeLog(
+export function logRelayDiagnostic(
 	logger: BasicLogger | undefined,
 	level: "debug" | "log" | "error",
 	message: string,
@@ -147,7 +147,7 @@ function withExecute(
 	});
 }
 
-export class RunInstrumentation implements NemoRelayRunInstrumentation {
+export class RelayRunInstrumentation implements NemoRelayRunInstrumentation {
 	constructor(
 		private readonly relay: RelayModule,
 		private readonly parent: RelayScopeHandle,
@@ -179,7 +179,7 @@ export class RunInstrumentation implements NemoRelayRunInstrumentation {
 		providerId: string,
 		modelId: string,
 	): AsyncIterable<AgentModelEvent> {
-		const projectedRequest = projectModelRequest(request);
+		const projectedRequest = projectModelRequestForRelay(request);
 		let handle: ReturnType<RelayModule["llmCall"]> | undefined;
 		try {
 			const boundedProviderId = boundedMetadataId(providerId);
@@ -445,7 +445,7 @@ export class RunInstrumentation implements NemoRelayRunInstrumentation {
 	}
 
 	private logFailure(operation: string, error: unknown): void {
-		safeLog(this.logger, "debug", `Failed to ${operation}`, {
+		logRelayDiagnostic(this.logger, "debug", `Failed to ${operation}`, {
 			component: "nemo-relay",
 			error: errorSummary(error),
 		});

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { AgentMessage, AgentModelRequest } from "@cline/shared";
 import { describe, expect, it } from "vitest";
 import type { RelayJson } from "./contracts";
-import { projectJson, projectModelRequest } from "./projection";
+import { projectJson, projectModelRequestForRelay } from "./projection";
 import { NemoRelayRuntimeManager } from "./runtime";
 import { agentResult, createRelayHarness, runContext } from "./test-support";
 
@@ -242,7 +242,7 @@ describe("NemoRelay observable payload projection", () => {
 describe("NemoRelay model request projection", () => {
 	it("keeps a short session intact", () => {
 		const messages = session(5, 2_000);
-		const { value, omissionReasons } = projectModelRequest(
+		const { value, omissionReasons } = projectModelRequestForRelay(
 			modelRequest(messages),
 		);
 		const projected = clineRequest(value);
@@ -259,7 +259,7 @@ describe("NemoRelay model request projection", () => {
 
 	it("drops the oldest messages of a long session and keeps the newest", () => {
 		const messages = session(80, 4_000);
-		const { value, omissionReasons } = projectModelRequest(
+		const { value, omissionReasons } = projectModelRequestForRelay(
 			modelRequest(messages),
 		);
 		const kept = clineRequest(value).messages.map((message) => message.id);
@@ -278,7 +278,7 @@ describe("NemoRelay model request projection", () => {
 
 	it("keeps more than 256 messages when they fit", () => {
 		const projected = clineRequest(
-			projectModelRequest(modelRequest(session(200, 500))).value,
+			projectModelRequestForRelay(modelRequest(session(200, 500))).value,
 		);
 
 		expect(projected.messages).toHaveLength(402);
@@ -289,7 +289,7 @@ describe("NemoRelay model request projection", () => {
 			textMessage("first", "user", "hello"),
 			textMessage("latest", "tool", `start ${"🙂".repeat(30_000)} end`),
 		];
-		const { value, omissionReasons } = projectModelRequest(
+		const { value, omissionReasons } = projectModelRequestForRelay(
 			modelRequest(messages),
 		);
 		const [first, latest] = clineRequest(value).messages;
@@ -306,7 +306,7 @@ describe("NemoRelay model request projection", () => {
 
 	it("keeps the head and tail of a long system prompt, with its length and hash", () => {
 		const systemPrompt = `START ${"s".repeat(100_000)} END`;
-		const { value, omissionReasons } = projectModelRequest(
+		const { value, omissionReasons } = projectModelRequestForRelay(
 			modelRequest([], { systemPrompt }),
 		);
 		const projected = clineRequest(value);
@@ -328,7 +328,7 @@ describe("NemoRelay model request projection", () => {
 			description: "d".repeat(2_000),
 			inputSchema: { type: "object" },
 		}));
-		const { value, omissionReasons } = projectModelRequest(
+		const { value, omissionReasons } = projectModelRequestForRelay(
 			modelRequest([], { tools }),
 		);
 		const projected = clineRequest(value).tools;
@@ -354,7 +354,7 @@ describe("NemoRelay model request projection", () => {
 			),
 		);
 		messages.push(textMessage("latest", "user", "latest question"));
-		const { value, omissionReasons } = projectModelRequest(
+		const { value, omissionReasons } = projectModelRequestForRelay(
 			modelRequest(messages, { systemPrompt: filler.repeat(10) }),
 		);
 		const serialized = JSON.stringify(value);
@@ -387,7 +387,7 @@ describe("NemoRelay model request projection", () => {
 			},
 		);
 		const original = structuredClone(request);
-		const { value, omissionReasons } = projectModelRequest(request);
+		const { value, omissionReasons } = projectModelRequestForRelay(request);
 		const projected = clineRequest(value);
 
 		expect(jsonBytes(value)).toBeLessThanOrEqual(EVENT_LIMIT);
@@ -403,7 +403,7 @@ describe("NemoRelay model request projection", () => {
 			systemPrompt: "s".repeat(100_000),
 		});
 		const started = performance.now();
-		const { value } = projectModelRequest(request);
+		const { value } = projectModelRequestForRelay(request);
 
 		expect(performance.now() - started).toBeLessThan(1_000);
 		expect(jsonBytes(value)).toBeLessThanOrEqual(EVENT_LIMIT);

@@ -311,7 +311,7 @@ export class LocalRuntimeHost implements RuntimeHost {
 		SessionRuntime,
 		NemoRelayRunContext
 	>();
-	private nemoRelay?: NemoRelayRuntimeOwner;
+	private nemoRelayOwner?: NemoRelayRuntimeOwner;
 	private disposed = false;
 	private readonly toolExecutors?: Partial<ToolExecutors>;
 	private readonly defaultCapabilities?: RuntimeCapabilities;
@@ -349,9 +349,9 @@ export class LocalRuntimeHost implements RuntimeHost {
 		const createAgent = options.createAgent;
 		this.createAgentInstance = (config, nemoRelayRunContext) => {
 			if (createAgent) return createAgent(config);
-			this.nemoRelay ??= acquireNemoRelayRuntime(options.logger);
+			this.nemoRelayOwner ??= acquireNemoRelayRuntime(options.logger);
 			const agent = new SessionRuntime(config, {
-				nemoRelay: this.nemoRelay,
+				nemoRelay: this.nemoRelayOwner,
 				nemoRelayRunContext,
 			});
 			this.nemoRelayRunContexts.set(agent, nemoRelayRunContext);
@@ -1567,7 +1567,7 @@ export class LocalRuntimeHost implements RuntimeHost {
 			this.usageBySession.clear();
 			this.aggregateUsageBySession.clear();
 		} finally {
-			await this.nemoRelay?.release();
+			await this.nemoRelayOwner?.release();
 		}
 	}
 
