@@ -49,7 +49,7 @@ Entries expire after five further model iterations without a cache read, across 
 
 ## NeMo Relay observability
 
-`@cline/core` declares `nemo-relay-node@0.11.1` as an optional dependency.
+`@cline/core` declares `nemo-relay-node@0.11.3` as an optional dependency.
 Standard installs include it automatically on supported runtimes; no separate
 package or feature flag is required. Cline's default local runtime initializes
 Relay when local execution begins, and Relay discovers its user and system
@@ -69,7 +69,7 @@ enforce. Cline never flushes or closes that host's activation. With an explicit
 file, Cline refuses the run instead of silently ignoring the selected config.
 
 Cline's packaged CLI, VS Code extension, Desktop app, and prebuilt remote-helper
-binaries do not yet stage the native Relay library. Relay 0.11.1 requires
+binaries do not yet stage the native Relay library. Relay 0.11.3 requires
 Node 24.13.1 or later and does not publish a macOS x64 Node artifact, so those
 packaging paths remain unqualified.
 
